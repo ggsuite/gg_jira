@@ -1,0 +1,474 @@
+// @license
+// Copyright (c) ggsuite
+//
+// Use of this source code is governed by terms that can be
+// found in the LICENSE file in the root of this package.
+
+import 'dart:io';
+
+import 'package:gg_jira/gg_jira.dart';
+import 'package:test/test.dart';
+
+import 'fake_jira.dart';
+
+// Runs the sync against a copy of the sample PM repo in
+// test/sample_folder/jira_sync/pm_repo and a fake Jira that keeps its
+// issues in memory.
+
+// .............................................................................
+late FakeJira jira;
+late Directory repo;
+
+Future<(int, String)> _run(List<String> args) async {
+  final out = <String>[];
+  final write = args.contains('--write');
+  final resolved = <String>[];
+  final files = <String>[];
+  for (var i = 1; i < args.length; i++) {
+    if (args[i] == '--write') continue;
+    if (args[i] == '--resolved') {
+      resolved.add(args[++i]);
+    } else {
+      files.add(args[i]);
+    }
+  }
+  final config = JiraConfig.load(repo.path, jiraUrl: jira.url);
+  final sync = JiraSync(
+    repo: PmRepo(root: repo.path, config: config),
+    jira: JiraClient(config: config, token: 'secret'),
+    ggLog: out.add,
+  );
+  var ok = true;
+  try {
+    switch (args.first) {
+      case 'status':
+        await sync.status();
+      case 'pull':
+        await sync.pull(write: write);
+      default:
+        ok = await sync.push(files: files, resolved: resolved, write: write);
+    }
+  } on JiraException catch (e) {
+    out.add('✗ $e');
+    ok = false;
+  }
+  return (ok ? 0 : 1, out.join('\n'));
+}
+
+// A row of the status table; prettier may pad its cells
+RegExp _field(String name, String value) => RegExp(
+  r'\|\s*' +
+      RegExp.escape(name) +
+      r':\s*\|\s*' +
+      RegExp.escape(value) +
+      r'\s*\|',
+);
+
+String _read(String rel) => File('${repo.path}/$rel').readAsStringSync();
+bool _exists(String rel) => File('${repo.path}/$rel').existsSync();
+
+const _azure = 'https://dev.azure.com/sample-org/sample/_git/sample_pm';
+const _de = 'pm/de/2026-Q4/stories';
+const _en = 'pm/en/2026-Q4/stories';
+const _anna = '001-anna-can-see-results.md';
+const _annaNew = 'abc-10-anna-can-see-results.md';
+const _ben = 'abc-7-ben-imports-races.md';
+
+void main() {
+  setUp(() async {
+    jira = FakeJira();
+    await jira.start();
+    jira.addIssue('ABC-7', summary: 'MM | Ben importiert Rennen');
+    jira.addIssue(
+      'ABC-9',
+      summary: 'MM | Carla plant Läufe',
+      description: 'h2. Story\n\n{quote}Carla braucht einen Plan.{quote}',
+    );
+    jira.addIssue('ABC-99', summary: 'Fremd', labels: ['other']);
+    repo = copySampleRepo();
+  });
+
+  tearDown(() async {
+    await jira.stop();
+    repo.deleteSync(recursive: true);
+  });
+
+  group('JiraSync', () {
+    test('status tells new, unlinked and Jira-only stories apart', () async {
+      final (code, out) = await _run(['status']);
+      expect(code, 0, reason: out);
+      final lines = out.trim().split('\n');
+      expect(lines, hasLength(3));
+      expect(lines[0], matches(RegExp(r'^new in repo\s+001\s+' + _anna)));
+      expect(lines[1], matches(RegExp(r'^not linked yet\s+ABC-7\s+' + _ben)));
+      expect(lines[2], matches(RegExp(r'^new in Jira\s+ABC-9\s+ABC-9$')));
+    });
+
+    test('push without --write only shows what it would do', () async {
+      final (code, out) = await _run(['push']);
+      expect(out, contains('→ create new in repo'));
+      expect(out, contains('Dry run'));
+      expect(code, 0);
+      expect(jira.issues.keys, isNot(contains('ABC-10')));
+      expect(_exists('$_de/$_anna'), isTrue);
+    });
+
+    test('push --write creates a story and gives it its Jira number', () async {
+      final (code, out) = await _run(['push', '--write']);
+      expect(code, 0, reason: out);
+      expect(out, contains('✓ created ABC-10 $_annaNew'));
+
+      // Jira
+      final f = jira.fields('ABC-10');
+      expect(f['summary'], 'MM | Anna kann Ergebnisse sehen');
+      expect(f['labels'], ['sample_pm']);
+      expect(f['assignee'], {'name': 'anna'});
+      expect(f['status'], {'name': 'Eingegangen'});
+      expect(
+        f['customfield_100'],
+        '* ☐ Die Liste zeigt die ersten *10* Läufer\n'
+        '* ☑ Die Liste lädt in 2 Sekunden',
+      );
+      final description = f['description'] as String;
+      expect(
+        description,
+        startsWith('h2. Story\n\n{quote}Anna, [Zeitnehmerin|'),
+      );
+      expect(description, contains('team/roles.md&version=GBmain'));
+      expect(
+        description,
+        contains('h2. Noch nicht\n\n* Noch kein Export als {{PDF}}'),
+      );
+      expect(description, contains('||Ticket||Titel||Lead||'));
+      expect(description, isNot(contains('DoR')));
+      expect(description, isNot(contains('Status')));
+      expect(
+        description,
+        endsWith(
+          'Quelle: [$_annaNew|$_azure?path=/$_de/$_annaNew'
+          '&version=GBmain&_a=preview] im '
+          'Projektmanagement-Repo.',
+        ),
+      );
+      expect(jira.properties['ABC-10']!['path'], '$_de/$_annaNew');
+      expect(jira.remoteLinks['ABC-10']!.keys, ['pm-repo:sample_pm:ABC-10']);
+
+      // Repo
+      expect(_exists('$_de/$_anna'), isFalse);
+      expect(_exists('$_en/$_anna'), isFalse);
+      for (final file in ['$_de/$_annaNew', '$_en/$_annaNew']) {
+        final text = _read(file);
+        expect(text, startsWith('# ABC-10: MM | Anna'));
+        expect(
+          text,
+          matches(_field('Jira', '[ABC-10](${jira.url}/browse/ABC-10)')),
+        );
+      }
+      expect(
+        _read('$_de/000-index.md'),
+        matches(
+          RegExp(
+            r'\| ABC-10\s*\| ' +
+                RegExp.escape('[MM \\| Anna kann Ergebnisse sehen]($_annaNew)'),
+          ),
+        ),
+      );
+      expect(
+        _read('pm/en/2026-Q4/tickets/003-build-the-list.md'),
+        contains('[ABC-10](../stories/$_annaNew)'),
+      );
+      // The older quarter stays as it is, even where it links the story
+      expect(_exists('pm/de/2026-Q3/stories/001-old-story.md'), isTrue);
+      expect(
+        _read('pm/de/2026-Q3/stories/000-index.md'),
+        contains('[Anna]($_anna)'),
+      );
+
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'in sync\s+ABC-10')));
+    });
+
+    test(
+      'pull shows the changes in Jira and takes over sprint and lead',
+      () async {
+        await _run(['push', '--write']);
+        jira.setSprint('ABC-10', 55, 'Sprint ABC-2026-51/52');
+        jira.fields('ABC-10')['assignee'] = {'name': 'ben'};
+        jira.fields('ABC-10')['description'] =
+            '<div class="je_html"><p>Anna braucht <strong>alle</strong> '
+            'Läufer.</p></div>';
+
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'changed in Jira\s+ABC-10')));
+
+        final (code, out) = await _run(['pull']);
+        expect(code, 0, reason: out);
+        expect(out, contains('sprint: MM → ABC-2026-51/52'));
+        expect(out, contains('assignee: anna → ben'));
+        expect(out, contains('Anna braucht **alle** Läufer.'));
+        expect(_read('$_de/$_annaNew'), matches(_field('Lead', 'Anna')));
+
+        final (code2, out2) = await _run(['pull', '--write']);
+        expect(code2, 0, reason: out2);
+        expect(out2, contains('✓ took over sprint and lead into 2 file(s)'));
+        final de = _read('$_de/$_annaNew');
+        expect(de, matches(_field('Sprint', 'ABC-2026-51/52, Primärstory')));
+        expect(de, matches(_field('Lead', 'Ben')));
+        expect(
+          _read('$_en/$_annaNew'),
+          matches(_field('Sprint', 'ABC-2026-51/52, primary story')),
+        );
+      },
+    );
+
+    test('push sends the links a create of the same push rewrote', () async {
+      final ben = File('${repo.path}/$_de/$_ben');
+      ben.writeAsStringSync(
+        ben.readAsStringSync().replaceFirst(
+          'abzutippen.',
+          'abzutippen, wie [001]($_anna).',
+        ),
+      );
+
+      final (code, out) = await _run([
+        'push',
+        _anna,
+        '--resolved',
+        _ben,
+        '--write',
+      ]);
+      expect(code, 0, reason: out);
+      expect(out, contains('✓ created ABC-10'));
+      expect(out, contains('✓ updated ABC-7'));
+
+      final description = jira.fields('ABC-7')['description'] as String;
+      expect(description, contains('$_de/$_annaNew'));
+      expect(description, isNot(contains(_anna)));
+    });
+
+    test('push refuses a story changed in Jira until it is resolved', () async {
+      await _run(['push', '--write']);
+      jira.fields('ABC-10')['summary'] = 'MM | Anna sieht Ergebnisse';
+      final file = File('${repo.path}/$_de/$_annaNew');
+      file.writeAsStringSync(
+        file.readAsStringSync().replaceFirst('2 Sekunden', '1 Sekunde'),
+      );
+
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'conflict\s+ABC-10')));
+
+      final (code, out) = await _run(['push', _annaNew, '--write']);
+      expect(code, 1);
+      expect(out, contains('work in the changes from Jira first'));
+      expect(jira.fields('ABC-10')['summary'], 'MM | Anna sieht Ergebnisse');
+
+      final (code2, out2) = await _run([
+        'push',
+        '--resolved',
+        '$_de/$_annaNew',
+        '--write',
+      ]);
+      expect(code2, 0, reason: out2);
+      expect(out2, contains('✓ updated ABC-10'));
+      expect(
+        jira.fields('ABC-10')['summary'],
+        'MM | Anna kann Ergebnisse sehen',
+      );
+      expect(jira.fields('ABC-10')['customfield_100'], contains('1 Sekunde'));
+      final (_, status2) = await _run(['status']);
+      expect(status2, matches(RegExp(r'in sync\s+ABC-10')));
+    });
+
+    test('push with --resolved sends the resolved story only', () async {
+      jira.fields('ABC-7')['labels'] = <String>[];
+      final (code, out) = await _run(['push', '--resolved', _ben, '--write']);
+      expect(code, 0, reason: out);
+      expect(out, contains('✓ updated ABC-7'));
+      expect(out, isNot(contains('created')));
+      expect(jira.issues.keys, isNot(contains('ABC-10')));
+      expect(_exists('$_de/$_anna'), isTrue);
+    });
+
+    test('a started or renamed sprint changes nothing', () async {
+      await _run(['push', '--write']);
+      jira.fields('ABC-10')['customfield_200'] = [
+        'com.atlassian.greenhopper.service.sprint.Sprint@2[id=42,'
+            'rapidViewId=313,state=ACTIVE,name=MM Sprint,goal=]',
+      ];
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'in sync\s+ABC-10')));
+    });
+
+    test('a story without a lead unassigns the issue', () async {
+      await _run(['push', '--write']);
+      expect(jira.fields('ABC-10')['assignee'], {'name': 'anna'});
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_annaNew');
+        file.writeAsStringSync(
+          file.readAsStringSync().replaceFirst(
+            RegExp(r'Lead:(\s*)\| Anna'),
+            'Lead: | offen',
+          ),
+        );
+      }
+      final (code, out) = await _run(['push', '--write']);
+      expect(code, 0, reason: out);
+      expect(jira.fields('ABC-10')['assignee'], isNull);
+    });
+
+    test('pull --write reports a copy without the row', () async {
+      await _run(['push', '--write']);
+      final en = File('${repo.path}/$_en/$_annaNew');
+      en.writeAsStringSync(
+        en.readAsStringSync().replaceFirst(RegExp(r'\|\s*Sprint:.*\n'), ''),
+      );
+      jira.setSprint('ABC-10', 55, 'Sprint ABC-2026-51/52');
+      final (code, out) = await _run(['pull', '--write']);
+      expect(code, 0, reason: out);
+      expect(out, contains('has no row "Sprint:"'));
+      expect(out, contains('✓ took over sprint into 1 file(s)'));
+    });
+
+    test('push moves the Jira status along the workflow', () async {
+      await _run(['push', '--write']);
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_annaNew');
+        file.writeAsStringSync(
+          file.readAsStringSync().replaceFirst(
+            RegExp(r'Status:(\s*)\| Entwurf'),
+            'Status: | done',
+          ),
+        );
+      }
+      final (code, out) = await _run(['push', '--write']);
+      expect(code, 0, reason: out);
+      expect(jira.fields('ABC-10')['status'], {'name': 'Done'});
+    });
+
+    test('a story made in Jira is linked once its file exists', () async {
+      final (_, pull) = await _run(['pull']);
+      expect(pull, contains('new in Jira'));
+      expect(pull, contains('summary: MM | Carla plant Läufe'));
+      expect(pull, contains('> Carla braucht einen Plan.'));
+
+      File('${repo.path}/$_de/abc-9-carla-plans-runs.md').writeAsStringSync(
+        '# ABC-9: MM | Carla plant Läufe\n\n## Story\n\n> Carla braucht '
+        'einen Plan.\n\n## Status\n\n| Feld | Wert |\n| ---: | --- |\n'
+        '| Jira: | [ABC-9](${jira.url}/browse/ABC-9) |\n',
+      );
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'not linked yet\s+ABC-9')));
+
+      final (code, out) = await _run([
+        'push',
+        '--resolved',
+        'abc-9-carla-plans-runs.md',
+        '--write',
+      ]);
+      expect(code, 0, reason: out);
+      expect(
+        jira.properties['ABC-9']!['path'],
+        '$_de/abc-9-carla-plans-runs.md',
+      );
+    });
+
+    test('an issue linked by its key gets the label of the repo', () async {
+      jira.fields('ABC-7')['labels'] = <String>[];
+      final (code, out) = await _run(['push', '--resolved', _ben, '--write']);
+      expect(code, 0, reason: out);
+      expect(jira.fields('ABC-7')['labels'], ['sample_pm']);
+    });
+
+    test('example', () {
+      expect(JiraEntry.example().describe(), startsWith('new in repo'));
+      final sync = JiraSync.example(root: repo.path);
+      expect(sync.config.project, 'ABC');
+    });
+
+    test('says when there is nothing to do', () async {
+      for (final f in Directory('${repo.path}/$_de').listSync()) {
+        f.deleteSync();
+      }
+      jira.issues.clear();
+      final (_, status) = await _run(['status']);
+      expect(status, 'No stories in the repo and none in Jira.');
+      final (_, pull) = await _run(['pull']);
+      expect(pull, 'Nothing changed in Jira.');
+      final (_, push) = await _run(['push']);
+      expect(push, 'Nothing to push.');
+    });
+
+    test('names a story whose issue does not exist', () async {
+      jira.issues.remove('ABC-7');
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'missing in Jira\s+ABC-7')));
+      final (code, out) = await _run(['push', '--resolved', _ben]);
+      expect(code, 1);
+      expect(out, contains('the issue does not exist; check the field Jira'));
+    });
+
+    test('refuses a file that is no story', () async {
+      final (code, out) = await _run(['push', 'nope.md']);
+      expect(code, 1);
+      expect(out, contains('✗ nope.md is not a story of pm/de/2026-Q4'));
+    });
+
+    test('notes a status Jira offers no way to', () async {
+      final file = File('${repo.path}/jira.jsonc');
+      file.writeAsStringSync(
+        file.readAsStringSync().replaceFirst(
+          '"Entwurf": "Eingegangen"',
+          '"Entwurf": "Done"',
+        ),
+      );
+      final (code, out) = await _run(['push', '--write']);
+      expect(code, 0, reason: out);
+      expect(out, contains('Jira offers no way to "Done"'));
+    });
+
+    test('puts the acceptance criteria into the description and sends the '
+        'estimate when jira.jsonc says so', () async {
+      final file = File('${repo.path}/jira.jsonc');
+      file.writeAsStringSync(
+        file
+            .readAsStringSync()
+            .replaceFirst(
+              '"acceptanceCriteria": "customfield_100",',
+              '"estimate": "customfield_300",',
+            )
+            .replaceFirst(
+              '"lead": "Lead",',
+              '"lead": "Lead", "estimate": "Source",',
+            ),
+      );
+      final story = File('${repo.path}/$_de/$_anna');
+      story.writeAsStringSync(
+        story.readAsStringSync().replaceFirst(
+          'Gabriel, 2026-12-01',
+          '2,5 Tage',
+        ),
+      );
+      final (code, out) = await _run(['push', '--write']);
+      expect(code, 0, reason: out);
+      final f = jira.fields('ABC-10');
+      expect(f['description'], startsWith('h2. Akzeptanzkriterien\n\n* ☐'));
+      expect(f['customfield_300'], 2.5);
+    });
+
+    test('push of a story in sync sends nothing', () async {
+      await _run(['push', '--write']);
+      final (code, out) = await _run(['push', _annaNew, '--write']);
+      expect(code, 0, reason: out);
+      expect(out, contains('— nothing to send'));
+    });
+
+    test('pull shows changed acceptance criteria as Markdown', () async {
+      await _run(['push', '--write']);
+      jira.fields('ABC-10')['customfield_100'] = '* ☑ Alles';
+      final (code, out) = await _run(['pull']);
+      expect(code, 0, reason: out);
+      expect(out, contains('--- Akzeptanzkriterien in Jira, as Markdown:'));
+      expect(out, contains('    - [x] Alles'));
+    });
+  });
+}

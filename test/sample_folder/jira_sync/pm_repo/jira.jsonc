@@ -1,0 +1,38 @@
+{
+  // The Jira project the stories of this sample repo go to
+  "baseUrl": "https://jira.example.com",
+  "project": "ABC",
+  "label": "sample_pm",
+  "language": "de",
+  "sprint": 42,
+  "repoUrl": "https://dev.azure.com/sample-org/sample/_git/sample_pm",
+  "fields": {
+    "acceptanceCriteria": "customfield_100",
+    "sprint": "customfield_200",
+  },
+  "sections": {
+    "status": "Status",
+    "acceptanceCriteria": "Akzeptanzkriterien",
+    "description": [
+      "Story",
+      "Noch nicht",
+      "Tickets",
+      "Zahlt ein auf",
+      "Fragen",
+    ],
+  },
+  "statusFields": {
+    "jira": "Jira",
+    "status": "Status",
+    "sprint": "Sprint",
+    "lead": "Lead",
+  },
+  "statuses": {
+    "Entwurf": "Eingegangen",
+    "Ready for Implementation": "Eingegangen",
+    "in Arbeit": "In Progress",
+    // Jira has no direct way from Eingegangen to Done
+    "done": ["In Progress", "Done"],
+  },
+  "footer": "Quelle: {link} im Projektmanagement-Repo.",
+}
