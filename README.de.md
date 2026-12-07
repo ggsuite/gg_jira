@@ -80,9 +80,9 @@ Ausgabe:
 - Nach jedem Push hält die Issue-Property `pmRepo` einen Hash der Datei und
   der Jira-Seite; `status` vergleicht beide und erkennt, was sich wo
   geändert hat
-- Jede Anfrage läuft über `JiraTransport.current`. Standard ist `dart:io`;
+- Jede Anfrage läuft über `package:http`, mit einer Verbindung je Befehl;
   ein Programm ohne Netz in `dart:io`, etwa nach WebAssembly übersetzt,
-  setzt einen eigenen Transport
+  setzt mit `runWithClient` einen eigenen Client
 
 ## Status
 

@@ -78,6 +78,11 @@ void main() {
       expect(c.footer, 'F {link}');
     });
 
+    test('fromJson keeps baseUrl when JIRA_URL is empty', () {
+      final c = JiraConfig.fromJson(_minimal, jiraUrl: '');
+      expect(c.baseUrl, JiraConfig.fromJson(_minimal).baseUrl);
+    });
+
     test('fromJson names a missing key', () {
       expect(
         () => JiraConfig.fromJson({..._minimal, 'label': ''}),
@@ -139,6 +144,14 @@ void main() {
 
     test('ends an open block comment at the end of the text', () {
       expect(parseJsonc('1 /* open'), 1);
+      expect(parseJsonc('1 // open'), 1);
+    });
+
+    test('keeps a comma before a bracket inside a string', () {
+      expect(parseJsonc('{"f": "a, }", "g": "b,]",}'), {
+        'f': 'a, }',
+        'g': 'b,]',
+      });
     });
 
     test('fails on invalid JSON', () {

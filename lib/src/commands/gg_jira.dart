@@ -19,6 +19,10 @@ import '../pm_repo.dart';
 /// Returns the environment variables the commands read.
 typedef JiraEnvironment = Map<String, String> Function();
 
+/// How the user calls `jira`, below [command]'s runner: e.g. `gg jira`.
+String jiraCommand(Command<void> command) =>
+    [?command.runner?.executableName, 'jira'].join(' ');
+
 // #############################################################################
 /// `jira`: syncs the user stories of a project management repo with Jira.
 class GgJira extends Command<void> {
@@ -51,46 +55,74 @@ class GgJira extends Command<void> {
 }
 
 // #############################################################################
-/// The part all sync commands share: the `--repo` option, reading the
-/// settings and printing a [JiraException] as `✗ <message>`.
-abstract class JiraSyncCommand extends Command<void> {
+/// The part all `jira` commands share: the `--repo` option, the output and
+/// the environment.
+abstract class JiraCommand extends Command<void> {
   /// Constructor
-  JiraSyncCommand({required this.ggLog, required this.environment}) {
-    argParser.addOption(
-      'repo',
-      abbr: 'r',
-      help: 'The project management repo.',
-      defaultsTo: '.',
-    );
+  JiraCommand({
+    required this.ggLog,
+    required this.environment,
+    String repoHelp = 'The project management repo.',
+  }) {
+    argParser.addOption('repo', abbr: 'r', help: repoHelp, defaultsTo: '.');
   }
-
-  // ...........................................................................
-  @override
-  Future<void> run() async {
-    try {
-      final env = environment();
-      final root = p.absolute(argResults!['repo'] as String);
-      final config = JiraConfig.load(root, jiraUrl: env[jiraUrlVariable]);
-      final sync = JiraSync(
-        repo: PmRepo(root: root, config: config),
-        jira: JiraClient(config: config, token: env[jiraTokenVariable]),
-        ggLog: ggLog,
-      );
-      if (!await exec(sync)) ggExitCode = 1;
-    } on JiraException catch (e) {
-      ggLog('✗ $e');
-      ggExitCode = 1;
-    }
-  }
-
-  /// Runs the command; `false` makes the exit code 1.
-  Future<bool> exec(JiraSync sync);
 
   /// Where the output goes.
   final GgLog ggLog;
 
   /// Where `JIRA_TOKEN` and `JIRA_URL` come from.
   final JiraEnvironment environment;
+
+  /// The absolute path of the project management repo.
+  String get root => p.absolute(argResults!['repo'] as String);
+
+  /// `JIRA_URL`; `null` when it is not set or empty.
+  String? get jiraUrl {
+    final url = environment()[jiraUrlVariable];
+    return url == null || url.isEmpty ? null : url;
+  }
+}
+
+// #############################################################################
+/// The part all sync commands share: reading the settings and printing a
+/// [JiraException] as `✗ <message>`.
+abstract class JiraSyncCommand extends JiraCommand {
+  /// Constructor
+  JiraSyncCommand({required super.ggLog, required super.environment});
+
+  // ...........................................................................
+  @override
+  Future<void> run() async {
+    if (!acceptsFiles && argResults!.rest.isNotEmpty) {
+      usageException('$name takes no files: ${argResults!.rest.join(' ')}');
+    }
+    JiraClient? jira;
+    try {
+      final config = JiraConfig.load(root, jiraUrl: jiraUrl);
+      jira = JiraClient(
+        config: config,
+        token: environment()[jiraTokenVariable],
+        command: jiraCommand(this),
+      );
+      final sync = JiraSync(
+        repo: PmRepo(root: root, config: config),
+        jira: jira,
+        ggLog: ggLog,
+      );
+      if (!await exec(sync)) ggExitCode = 1;
+    } on JiraException catch (e) {
+      ggLog('✗ $e');
+      ggExitCode = 1;
+    } finally {
+      jira?.close();
+    }
+  }
+
+  /// Runs the command; `false` makes the exit code 1.
+  Future<bool> exec(JiraSync sync);
+
+  /// Whether the command takes story files as arguments.
+  bool get acceptsFiles => false;
 }
 
 // #############################################################################
@@ -160,7 +192,10 @@ class JiraPushCommand extends JiraSyncCommand {
   String get name => 'push';
 
   @override
-  String get invocation => '${runner?.executableName} jira push [files]';
+  String get invocation => '${jiraCommand(this)} push [files]';
+
+  @override
+  bool get acceptsFiles => true;
 
   @override
   String get description =>
@@ -177,16 +212,10 @@ class JiraPushCommand extends JiraSyncCommand {
 
 // #############################################################################
 /// `jira token`: how to set up the Jira token.
-class JiraTokenCommand extends Command<void> {
+class JiraTokenCommand extends JiraCommand {
   /// Constructor
-  JiraTokenCommand({required this.ggLog, required this.environment}) {
-    argParser.addOption(
-      'repo',
-      abbr: 'r',
-      help: 'The project management repo, for the link to its Jira.',
-      defaultsTo: '.',
-    );
-  }
+  JiraTokenCommand({required super.ggLog, required super.environment})
+    : super(repoHelp: 'The project management repo, for the link to its Jira.');
 
   // ...........................................................................
   @override
@@ -197,21 +226,13 @@ class JiraTokenCommand extends Command<void> {
 
   @override
   void run() {
-    final jiraUrl = environment()[jiraUrlVariable];
     String? baseUrl;
     try {
-      final root = p.absolute(argResults!['repo'] as String);
       baseUrl = JiraConfig.load(root, jiraUrl: jiraUrl).baseUrl;
     } on JiraException {
       // Without jira.jsonc only JIRA_URL can name the Jira
       baseUrl = jiraUrl;
     }
-    ggLog(jiraTokenGuide(baseUrl: baseUrl));
+    ggLog(jiraTokenGuide(baseUrl: baseUrl, command: jiraCommand(this)));
   }
-
-  /// Where the output goes.
-  final GgLog ggLog;
-
-  /// Where `JIRA_URL` comes from.
-  final JiraEnvironment environment;
 }

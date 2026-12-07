@@ -79,8 +79,9 @@ void main() {
     });
 
     test('reads the Jira names of team/people.md', () {
-      expect(_repo().people(), containsPair('Anna', 'anna'));
-      expect(_repo().people('fr'), isEmpty);
+      expect(_repo().people, containsPair('Anna', 'anna'));
+      File('${root.path}/pm/de/2026-Q4/team/people.md').deleteSync();
+      expect(_repo().people, isEmpty);
     });
 
     test('links files on GitHub, Azure DevOps and the web', () {

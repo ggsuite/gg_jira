@@ -15,6 +15,5 @@ export 'src/jira_exception.dart';
 export 'src/jira_markup.dart';
 export 'src/jira_sync.dart';
 export 'src/jira_token_guide.dart';
-export 'src/jira_transport.dart';
 export 'src/pm_repo.dart';
 export 'src/story.dart';

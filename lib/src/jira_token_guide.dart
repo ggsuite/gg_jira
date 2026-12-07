@@ -14,7 +14,8 @@ const jiraUrlVariable = 'JIRA_URL';
 /// [jiraTokenVariable].
 ///
 /// - [baseUrl] the Jira server; with it the guide links the token page
-String jiraTokenGuide({String? baseUrl}) {
+/// - [command] how the user calls the sync
+String jiraTokenGuide({String? baseUrl, String command = 'jira'}) {
   final page = baseUrl == null
       ? 'your avatar (top right) → Profile → Personal Access Tokens'
       : '$baseUrl/secure/ViewProfile.jspa?selectedTab='
@@ -23,8 +24,8 @@ String jiraTokenGuide({String? baseUrl}) {
 How to set up the Jira token:
 
 1. Open $page
-2. Create token: name it, e.g. "gg jira", set an expiry date and copy the
-   token — Jira shows it only once
+2. Create token: name it, e.g. "$command", set an expiry date and copy
+   the token — Jira shows it only once
 3. Set it as the environment variable $jiraTokenVariable:
    - macOS, Linux: add the line
        export $jiraTokenVariable=<token>
@@ -33,8 +34,8 @@ How to set up the Jira token:
      Environment Variables → New, name $jiraTokenVariable; or in PowerShell
        [Environment]::SetEnvironmentVariable('$jiraTokenVariable', '<token>', 'User')
      then open a new terminal
-4. Check it with: gg jira status
+4. Check it with: $command status
 
-Never write the token into the repo, a commit or a chat. gg jira works
+Never write the token into the repo, a commit or a chat. The sync works
 with Jira Data Center and Server; Jira Cloud is not supported.''';
 }

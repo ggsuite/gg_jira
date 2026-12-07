@@ -15,4 +15,5 @@ dependencies:
   crypto: ^3.0.8
   gg_log: ^1.2.0
   gg_process: ^1.6.0
+  http: ^1.6.0
   path: ^1.9.1

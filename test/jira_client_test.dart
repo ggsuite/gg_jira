@@ -7,37 +7,38 @@
 import 'dart:convert';
 
 import 'package:gg_jira/gg_jira.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
 /// Answers every request with the next of [answers] and records it.
-class _Transport extends JiraTransport {
+class _Transport {
   _Transport(this.answers);
 
   final List<Object> answers;
   final requests = <String>[];
   final headers = <Map<String, String>>[];
 
-  @override
-  Future<JiraResponse> send({
-    required String method,
-    required Uri url,
-    required Map<String, String> headers,
-    String? body,
-  }) async {
-    requests.add('$method $url${body == null ? '' : ' $body'}');
-    this.headers.add(headers);
+  late final client = MockClient((request) async {
+    requests.add(
+      '${request.method} ${request.url}'
+      '${request.body.isEmpty ? '' : ' ${request.body}'}',
+    );
+    headers.add(request.headers);
     final answer = answers.removeAt(0);
     if (answer is Exception) throw answer;
-    return answer as JiraResponse;
-  }
+    return answer as http.Response;
+  });
 }
 
-JiraResponse _json(Object? json, [int status = 200]) =>
-    JiraResponse(status: status, body: jsonEncode(json));
+http.Response _json(Object? json, [int status = 200]) =>
+    http.Response(jsonEncode(json), status);
 
-const _empty = JiraResponse(status: 204, body: '');
+http.Response _answer(int status, String body) => http.Response(body, status);
 
-JiraClient _client(_Transport t) => JiraClient.example(transport: t);
+final _empty = _answer(204, '');
+
+JiraClient _client(_Transport t) => JiraClient.example(client: t.client);
 
 Matcher _fails(Object message) =>
     throwsA(isA<JiraException>().having((e) => e.message, 'message', message));
@@ -78,14 +79,20 @@ void main() {
       },
     );
 
+    test('closes its connections', () {
+      final client = _Closable();
+      JiraClient.example(client: client).close();
+      expect(client.closed, isTrue);
+    });
+
     test('turns the answers of Jira into messages', () async {
       final c = _client(
         _Transport([
           Exception('offline'),
-          const JiraResponse(status: 401, body: ''),
-          const JiraResponse(status: 404, body: 'gone'),
-          const JiraResponse(status: 404, body: 'gone'),
-          JiraResponse(status: 500, body: 'x' * 500),
+          _answer(401, ''),
+          _answer(404, 'gone'),
+          _answer(404, 'gone'),
+          _answer(500, 'x' * 500),
         ]),
       );
       await expectLater(
@@ -109,6 +116,25 @@ void main() {
       await expectLater(
         c.call('GET', '/a'),
         _fails('Jira answered GET /a with 500: ${'x' * 400}'),
+      );
+    });
+
+    test('tells when Jira answers with something else than JSON', () async {
+      final c = JiraClient(
+        config: JiraConfig.example(),
+        token: 'secret',
+        client: _Transport([_answer(200, '<!DOCTYPE html>')]).client,
+        command: 'gg jira',
+      );
+      expect(c.command, 'gg jira');
+      await expectLater(
+        c.call('GET', '/search'),
+        _fails(
+          allOf(
+            startsWith('Jira answered GET /search with something else'),
+            contains('Check it with: gg jira status'),
+          ),
+        ),
       );
     });
 
@@ -152,7 +178,7 @@ void main() {
 
     test('reads and writes the issue property pmRepo', () async {
       final t = _Transport([
-        const JiraResponse(status: 404, body: ''),
+        _answer(404, ''),
         _json({
           'key': 'pmRepo',
           'value': {'a': 1},
@@ -167,12 +193,12 @@ void main() {
     });
 
     group('transitionTo', () {
-      JiraResponse status(String name) => _json({
+      http.Response status(String name) => _json({
         'fields': {
           'status': {'name': name},
         },
       });
-      JiraResponse offers(List<String> to) => _json({
+      http.Response offers(List<String> to) => _json({
         'transitions': [
           for (final t in to)
             {
@@ -210,4 +236,16 @@ void main() {
       });
     });
   });
+}
+
+/// A client that only remembers whether it was closed.
+class _Closable extends http.BaseClient {
+  var closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      throw UnimplementedError();
+
+  @override
+  void close() => closed = true;
 }

@@ -72,10 +72,11 @@ class JiraConfig {
     final rows = _map(json['statusFields']);
     const d = JiraConfig(baseUrl: '', project: '', label: '', repoUrl: '');
     return JiraConfig(
-      baseUrl: (jiraUrl ?? json['baseUrl'] as String).replaceFirst(
-        RegExp(r'/+$'),
-        '',
-      ),
+      baseUrl:
+          (jiraUrl == null || jiraUrl.isEmpty
+                  ? json['baseUrl'] as String
+                  : jiraUrl)
+              .replaceFirst(RegExp(r'/+$'), ''),
       project: json['project'] as String,
       label: json['label'] as String,
       repoUrl: json['repoUrl'] as String,
@@ -205,39 +206,53 @@ class JiraConfig {
 // #############################################################################
 /// Parses JSON with `//` and `/* */` comments and trailing commas.
 Object? parseJsonc(String text) {
-  final out = StringBuffer();
-  var inString = false;
-  for (var i = 0; i < text.length; i++) {
-    final c = text[i];
-    if (inString) {
-      out.write(c);
-      if (c == r'\' && i + 1 < text.length) {
-        out.write(text[++i]);
-      } else if (c == '"') {
-        inString = false;
-      }
-    } else if (c == '"') {
-      inString = true;
-      out.write(c);
-    } else if (c == '/' && i + 1 < text.length && text[i + 1] == '/') {
-      while (i < text.length && text[i] != '\n') {
-        i++;
-      }
-      out.write('\n');
-    } else if (c == '/' && i + 1 < text.length && text[i + 1] == '*') {
-      final end = text.indexOf('*/', i + 2);
-      i = end < 0 ? text.length : end + 1;
-    } else {
-      out.write(c);
+  final withoutComments = _scanJson(text, (text, i) {
+    if (text.startsWith('//', i)) {
+      final end = text.indexOf('\n', i);
+      return end < 0 ? text.length : end;
     }
-  }
-  final json = out.toString().replaceAllMapped(
-    RegExp(r',(\s*[}\]])'),
-    (m) => m[1]!,
-  );
+    if (text.startsWith('/*', i)) {
+      final end = text.indexOf('*/', i + 2);
+      return end < 0 ? text.length : end + 2;
+    }
+    return null;
+  });
+  final json = _scanJson(withoutComments, (text, i) {
+    // A trailing comma, easily left behind when a line is deleted
+    return text[i] == ',' && _closes.matchAsPrefix(text, i + 1) != null
+        ? i + 1
+        : null;
+  });
   try {
     return jsonDecode(json);
   } on FormatException catch (e) {
     throw JiraException('jira.jsonc is no valid JSON: ${e.message}');
   }
+}
+
+final _closes = RegExp(r'\s*[}\]]');
+
+/// Copies [text], strings verbatim; outside of strings [skip] may return
+/// the end of a part to leave out.
+String _scanJson(String text, int? Function(String text, int i) skip) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < text.length) {
+    final c = text[i];
+    if (c == '"') {
+      var end = i + 1;
+      while (end < text.length && text[end] != '"') {
+        end += text[end] == r'\' ? 2 : 1;
+      }
+      end = end < text.length ? end + 1 : text.length;
+      out.write(text.substring(i, end));
+      i = end;
+    } else if (skip(text, i) case final end?) {
+      i = end;
+    } else {
+      out.write(c);
+      i++;
+    }
+  }
+  return out.toString();
 }

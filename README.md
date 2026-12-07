@@ -76,9 +76,9 @@ It prints:
 - A story is one issue that carries the label of the repo
 - After each push the issue property `pmRepo` keeps a hash of the file and
   of the Jira side; `status` compares both to tell what changed where
-- Every request goes through `JiraTransport.current`. It uses `dart:io`;
-  a program without network in `dart:io`, compiled to WebAssembly say,
-  assigns a transport of its own
+- Every request goes through `package:http`, with one connection per
+  command; a program without network in `dart:io`, compiled to
+  WebAssembly say, supplies a client of its own with `runWithClient`
 
 ## Status
 

@@ -17,6 +17,12 @@ void main() {
       expect(guide, contains('Never write the token into the repo'));
     });
 
+    test('names the command the user calls', () {
+      final guide = jiraTokenGuide(command: 'gg jira');
+      expect(guide, contains('Check it with: gg jira status'));
+      expect(jiraTokenGuide(), contains('Check it with: jira status'));
+    });
+
     test('links the token page of a known Jira', () {
       expect(
         jiraTokenGuide(baseUrl: 'https://jira.example.com'),

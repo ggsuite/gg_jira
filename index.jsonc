@@ -15,7 +15,7 @@
   "domain": [
     "Jira sync: compare by hashes in the issue property pmRepo, pull, push, renumber stories to their Jira key",
     "Markup: Markdown to Jira wiki markup, wiki markup and HTML back to Markdown",
-    "Jira access: personal access token from JIRA_TOKEN, token guide, replaceable HTTP transport (JiraTransport.current)",
+    "Jira access: personal access token from JIRA_TOKEN, token guide, HTTP through package:http (runWithClient replaces it)",
   ],
 
   // The repos this one depends on and the repos depending on it.
@@ -25,11 +25,12 @@
     "uses": {
       "gg_log": "GgLog for the output",
       "gg_process": "GgPlatformDelegate.environment, ggExitCode",
+      "http": "Client: the requests to Jira",
     },
 
     // "<repo-b>": "why / API"
     "usedBy": {
-      "gg": "gg jira (GgJira); GgHost sets JiraTransport.current",
+      "gg": "gg jira (GgJira)",
     },
   },
 }

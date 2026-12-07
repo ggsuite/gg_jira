@@ -6,10 +6,11 @@
 
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+
 import 'jira_config.dart';
 import 'jira_exception.dart';
 import 'jira_token_guide.dart';
-import 'jira_transport.dart';
 
 /// A JSON object as Jira sends it.
 typedef JiraJson = Map<String, dynamic>;
@@ -22,17 +23,18 @@ class JiraClient {
   ///
   /// - [token] the personal access token; empty or `null` fails with the
   ///   guide that tells how to create one
+  /// - [command] how the user calls the sync, for the guide
+  /// - [client] sends the requests; by default `http.Client()`, which
+  ///   keeps the connections open until [close]
   JiraClient({
     required this.config,
     required String? token,
-    JiraTransport? transport,
+    this.command = 'jira',
+    http.Client? client,
   }) : _token = token ?? '',
-       _transport = transport ?? JiraTransport.current {
+       _client = client ?? http.Client() {
     if (_token.isEmpty) {
-      throw JiraException(
-        '$jiraTokenVariable is not set.\n\n'
-        '${jiraTokenGuide(baseUrl: config.baseUrl)}',
-      );
+      throw JiraException('$jiraTokenVariable is not set.\n\n$_guide');
     }
   }
 
@@ -40,54 +42,62 @@ class JiraClient {
   factory JiraClient.example({
     JiraConfig? config,
     String? token,
-    JiraTransport? transport,
+    http.Client? client,
   }) => JiraClient(
     config: config ?? JiraConfig.example(),
     token: token ?? 'secret',
-    transport: transport,
+    client: client,
   );
+
+  /// Closes the connections to Jira.
+  void close() => _client.close();
 
   // ...........................................................................
   /// Sends [body] with [method] to [route] below `/rest/api/2` and returns
   /// the decoded answer; `null` for an empty answer or a GET of something
   /// that does not exist.
   Future<Object?> call(String method, String route, [Object? body]) async {
-    final JiraResponse res;
+    final request =
+        http.Request(method, Uri.parse('${config.baseUrl}/rest/api/2$route'))
+          ..headers.addAll({
+            'Authorization': 'Bearer $_token',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          });
+    if (body != null) request.body = jsonEncode(body);
+    final int status;
+    final String text;
     try {
-      res = await _transport.send(
-        method: method,
-        url: Uri.parse('${config.baseUrl}/rest/api/2$route'),
-        headers: {
-          'Authorization': 'Bearer $_token',
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: body == null ? null : jsonEncode(body),
-      );
+      final res = await http.Response.fromStream(await _client.send(request));
+      status = res.statusCode;
+      text = utf8.decode(res.bodyBytes, allowMalformed: true);
     } on Object catch (e) {
       throw JiraException(
         'Jira at ${config.baseUrl} is not reachable: $e. Check baseUrl in '
         'jira.jsonc and the network.',
       );
     }
-    if (res.status == 401) {
+    if (status == 401) {
       throw JiraException(
         'Jira rejected the token (401). Create a new personal access token '
-        'and set $jiraTokenVariable.\n\n'
-        '${jiraTokenGuide(baseUrl: config.baseUrl)}',
+        'and set $jiraTokenVariable.\n\n$_guide',
       );
     }
-    if (res.status == 404 && method == 'GET') return null;
-    if (res.status < 200 || res.status >= 300) {
-      final text = res.body.length > 400
-          ? res.body.substring(0, 400)
-          : res.body;
+    if (status == 404 && method == 'GET') return null;
+    if (status < 200 || status >= 300) {
+      final shown = text.length > 400 ? text.substring(0, 400) : text;
+      throw JiraException('Jira answered $method $route with $status: $shown');
+    }
+    if (text.isEmpty) return null;
+    try {
+      return jsonDecode(text);
+    } on FormatException {
       throw JiraException(
-        'Jira answered $method $route with ${res.status}: '
-        '$text',
+        'Jira answered $method $route with something else than JSON, e.g. '
+        'the login page of a proxy. Check baseUrl in jira.jsonc and the '
+        'token.\n\n$_guide',
       );
     }
-    return res.body.isEmpty ? null : jsonDecode(res.body);
   }
 
   // ...........................................................................
@@ -151,6 +161,9 @@ class JiraClient {
   /// The settings of the sync.
   final JiraConfig config;
 
+  /// How the user calls the sync, e.g. `jira`; the guide names it.
+  final String command;
+
   /// The issue property that holds the state of the last sync.
   static const propertyKey = 'pmRepo';
 
@@ -159,7 +172,10 @@ class JiraClient {
   // ######################
 
   final String _token;
-  final JiraTransport _transport;
+  final http.Client _client;
+
+  String get _guide =>
+      jiraTokenGuide(baseUrl: config.baseUrl, command: command);
 
   // ...........................................................................
   String get _fieldList => [

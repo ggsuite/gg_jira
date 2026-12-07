@@ -221,6 +221,31 @@ void main() {
       },
     );
 
+    test('push sends the links a create of the same push rewrote', () async {
+      final ben = File('${repo.path}/$_de/$_ben');
+      ben.writeAsStringSync(
+        ben.readAsStringSync().replaceFirst(
+          'abzutippen.',
+          'abzutippen, wie [001]($_anna).',
+        ),
+      );
+
+      final (code, out) = await _run([
+        'push',
+        _anna,
+        '--resolved',
+        _ben,
+        '--write',
+      ]);
+      expect(code, 0, reason: out);
+      expect(out, contains('✓ created ABC-10'));
+      expect(out, contains('✓ updated ABC-7'));
+
+      final description = jira.fields('ABC-7')['description'] as String;
+      expect(description, contains('$_de/$_annaNew'));
+      expect(description, isNot(contains(_anna)));
+    });
+
     test('push refuses a story changed in Jira until it is resolved', () async {
       await _run(['push', '--write']);
       jira.fields('ABC-10')['summary'] = 'MM | Anna sieht Ergebnisse';

@@ -79,6 +79,9 @@ class JiraEntry {
   /// The issue property `pmRepo` the last sync wrote.
   final JiraJson? property;
 
+  /// The snapshot of the issue at the last sync; empty before the first.
+  JiraJson get previous => (property?['jira'] as JiraJson?) ?? const {};
+
   /// What the sync compares on the Jira side, see [JiraSync.snapshot].
   final JiraJson? snapshot;
 
@@ -95,12 +98,7 @@ class JiraEntry {
 /// directions. Only stories go to Jira; tickets stay in the repo.
 class JiraSync {
   /// Constructor
-  JiraSync({
-    required this.repo,
-    required this.jira,
-    required this.ggLog,
-    this.markup = const JiraMarkup(),
-  });
+  JiraSync({required this.repo, required this.jira, required this.ggLog});
 
   /// A realistic instance on the repo at [root].
   factory JiraSync.example({
@@ -137,7 +135,7 @@ class JiraSync {
     };
     final relevant = entries.where((e) => shown.contains(e.state)).toList();
     if (relevant.isEmpty) ggLog('Nothing changed in Jira.');
-    final leads = {for (final e in repo.people().entries) e.value: e.key};
+    final leads = {for (final e in repo.people.entries) e.value: e.key};
     for (final e in relevant) {
       ggLog('\n${e.describe()}');
       if (e.state == JiraState.newInJira || e.state == JiraState.notLinkedYet) {
@@ -159,7 +157,7 @@ class JiraSync {
 
   // ...........................................................................
   /// Creates and updates the stories in Jira: the [files] and [resolved]
-  /// stories, without any every story that is new or changed in the repo.
+  /// stories; without any, every story that is new or changed in the repo.
   /// Only [write] sends them. Returns `false` when a story was held back.
   Future<bool> push({
     List<String> files = const [],
@@ -206,43 +204,21 @@ class JiraSync {
     return ok;
   }
 
+  /// How many stories [compare] reads from Jira at once.
+  static const parallelRequests = 10;
+
   // ...........................................................................
   /// Compares every story of the repo with its issue, and lists the issues
   /// with the label of the repo that have no story.
   Future<List<JiraEntry>> compare() async {
     final stories = repo.stories();
     final byKey = {for (final i in await jira.labelled()) i['key']: i};
-    // One round trip for all keyed stories, not one after the other
-    final keyed = stories.where((s) => s.key != null).toList();
-    final fetched = await Future.wait(
-      keyed.map(
-        (s) async => (
-          issue: byKey[s.key] ?? await jira.issue(s.key!),
-          property: await jira.property(s.key!),
-        ),
-      ),
-    );
+    // A few stories at once, not one after the other, nor all at once
     final result = <JiraEntry>[];
-    var k = 0;
-    for (final story in stories) {
-      if (story.key == null) {
-        result.add(JiraEntry(state: JiraState.newInRepo, story: story));
-        continue;
-      }
-      final (:issue, :property) = fetched[k++];
-      byKey.remove(story.key);
-      if (issue == null) {
-        result.add(JiraEntry(state: JiraState.missingInJira, story: story));
-        continue;
-      }
-      final snap = snapshot(issue);
-      result.add(
-        JiraEntry(
-          state: _state(story, property, snap),
-          story: story,
-          issue: issue,
-          property: property,
-          snapshot: snap,
+    for (var i = 0; i < stories.length; i += parallelRequests) {
+      result.addAll(
+        await Future.wait(
+          stories.skip(i).take(parallelRequests).map((s) => _entry(s, byKey)),
         ),
       );
     }
@@ -288,7 +264,7 @@ class JiraSync {
   /// The hash of a [snapshot]: a sprint counts by its id, so a renamed or
   /// started sprint changes nothing.
   String snapshotHash(JiraJson snapshot) =>
-      hash({...snapshot, 'sprint': (snapshot['sprint'] as Map?)?['id']});
+      hash({...snapshot, 'sprint': _sprintId(snapshot)});
 
   /// The issue fields [story] fills.
   JiraJson issueFields(Story story) {
@@ -322,7 +298,7 @@ class JiraSync {
     }
     // No lead clears the assignee; a lead without a Jira name leaves it
     final lead = _lead(story);
-    final jiraName = lead == null ? null : repo.people()[lead];
+    final jiraName = lead == null ? null : repo.people[lead];
     if (jiraName != null) {
       fields['assignee'] = {'name': jiraName};
     } else if (lead == null) {
@@ -349,7 +325,7 @@ class JiraSync {
   final GgLog ggLog;
 
   /// Converts between Markdown and Jira text.
-  final JiraMarkup markup;
+  static const markup = JiraMarkup();
 
   /// The settings of the sync.
   JiraConfig get config => repo.config;
@@ -411,6 +387,8 @@ class JiraSync {
       key = created['key'] as String;
       story = repo.readStory(_renumber(story, key));
     } else {
+      // An earlier create of this push may have rewritten its links
+      story = repo.readStory(story.file);
       final labels = (e.issue!['fields'] as JiraJson)['labels'] as List?;
       if (labels != null && !labels.contains(config.label)) {
         await jira.call('PUT', '/issue/$key', {
@@ -430,24 +408,25 @@ class JiraSync {
   Future<String> _sendStory(Story story, String key) async {
     await jira.call('PUT', '/issue/$key', {'fields': issueFields(story)});
     final target = _targetStatus(story);
-    var note = '';
-    if (target != null && !await jira.transitionTo(key, target)) {
-      note =
-          ' (Jira offers no way to "${target.last}"; move it in Jira, or give '
-          'its path in "statuses" of jira.jsonc)';
-    }
-    await jira.call('POST', '/issue/$key/remotelink', {
-      'globalId': 'pm-repo:${config.label}:$key',
-      'object': {
-        'url': repo.link(story.file),
-        'title': '${config.label}: ${story.basename}',
-      },
-    });
+    final [moved, _] = await Future.wait<Object?>([
+      target == null ? Future.value(true) : jira.transitionTo(key, target),
+      jira.call('POST', '/issue/$key/remotelink', {
+        'globalId': 'pm-repo:${config.label}:$key',
+        'object': {
+          'url': repo.link(story.file),
+          'title': '${config.label}: ${story.basename}',
+        },
+      }),
+    ]);
+    final note = moved == true
+        ? ''
+        : ' (Jira offers no way to "${target!.last}"; move it in Jira, or '
+              'give its path in "statuses" of jira.jsonc)';
     final snap = snapshot((await jira.issue(key))!);
     await jira.setProperty(key, {
       'repo': config.repoUrl,
       'path': story.file,
-      'repoHash': hash(repo.read(story.file)),
+      'repoHash': hash(story.text),
       'jiraHash': snapshotHash(snap),
       'jira': snap,
       'syncedAt': DateTime.now().toUtc().toIso8601String(),
@@ -511,8 +490,32 @@ class JiraSync {
   }
 
   // ...........................................................................
+  /// Compares [story] with its issue; [byKey] holds the issues already
+  /// read, and loses the one of [story].
+  Future<JiraEntry> _entry(Story story, Map<Object?, JiraJson> byKey) async {
+    final key = story.key;
+    if (key == null) return JiraEntry(state: JiraState.newInRepo, story: story);
+    final known = byKey.remove(key);
+    final [issue, property] = await Future.wait([
+      known == null ? jira.issue(key) : Future.value(known),
+      jira.property(key),
+    ]);
+    if (issue == null) {
+      return JiraEntry(state: JiraState.missingInJira, story: story);
+    }
+    final snap = snapshot(issue);
+    return JiraEntry(
+      state: _state(story, property, snap),
+      story: story,
+      issue: issue,
+      property: property,
+      snapshot: snap,
+    );
+  }
+
+  // ...........................................................................
   List<String> _changesInJira(JiraEntry e) {
-    final before = (e.property?['jira'] as JiraJson?) ?? const {};
+    final before = e.previous;
     final now = e.snapshot!;
     return [
       for (final k in ['summary', 'status', 'assignee'])
@@ -544,7 +547,7 @@ class JiraSync {
 
   // ...........................................................................
   void _printChanges(JiraEntry e, List<String> changes) {
-    final before = (e.property?['jira'] as JiraJson?) ?? const {};
+    final before = e.previous;
     for (final c in changes) {
       if (!const ['summary', 'status', 'assignee', 'sprint'].contains(c)) {
         continue;

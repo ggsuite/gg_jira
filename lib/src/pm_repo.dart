@@ -94,22 +94,26 @@ class PmRepo {
     return out;
   }
 
-  /// The Jira name of each person of `team/people.md` of [lang].
-  Map<String, String> people([String? lang]) {
+  /// The Jira name of each person of `team/people.md`, read once.
+  late final Map<String, String> people = _readPeople();
+
+  Map<String, String> _readPeople() {
     final file = File(
-      p.join(root, 'pm', lang ?? language, quarter, 'team', 'people.md'),
+      p.join(root, 'pm', language, quarter, 'team', 'people.md'),
     );
     final map = <String, String>{};
     if (!file.existsSync()) return map;
     String? name;
     for (final line in file.readAsLinesSync()) {
-      final h = RegExp(r'^## (.+?)\s*$').firstMatch(line);
-      if (h != null) name = h[1];
-      final j = RegExp(r'^- Jira:\s*(\S+)').firstMatch(line);
-      if (j != null && name != null) map[name] = j[1]!;
+      name = _heading.firstMatch(line)?[1] ?? name;
+      final jira = _jiraName.firstMatch(line)?[1];
+      if (jira != null && name != null) map[name] = jira;
     }
     return map;
   }
+
+  static final _heading = RegExp(r'^## (.+?)\s*$');
+  static final _jiraName = RegExp(r'^- Jira:\s*(\S+)');
 
   /// The URL of [target], linked from [file], in the web view of the repo;
   /// `null` for a link to an anchor of the same file.

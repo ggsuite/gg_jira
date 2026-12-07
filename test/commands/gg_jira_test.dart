@@ -121,6 +121,23 @@ void main() {
       expect(out2, contains('How to set up the Jira token'));
     });
 
+    test('status and pull take no files', () async {
+      for (final command in ['status', 'pull']) {
+        final (code, out) = await _run([command, 'a.md']);
+        expect(code, 64);
+        expect(out, contains('$command takes no files: a.md'));
+      }
+    });
+
+    test('names gg jira in the guide when run by gg', () async {
+      final (_, out) = await _run(['status'], token: null);
+      expect(out, contains('Check it with: gg jira status'));
+      expect(
+        jiraCommand(JiraStatusCommand(ggLog: print, environment: () => {})),
+        'jira',
+      );
+    });
+
     test('says when an option misses its value', () async {
       final (code, out) = await _run(['push', '--write', '--resolved']);
       expect(code, 64);
@@ -144,6 +161,7 @@ void main() {
       expect(out2, contains('${jira.url}/secure/ViewProfile'));
 
       final (_, out3) = await _run(['token'], withJiraUrl: false);
+      expect(out3, contains('Check it with: gg jira status'));
       expect(out3, contains('Profile → Personal Access Tokens'));
     });
 
