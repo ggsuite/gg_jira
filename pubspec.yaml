@@ -1,6 +1,6 @@
 name: gg_jira
 description: "Syncs the user stories of a project management repo with Jira in both directions: status, pull and push over the Jira REST API."
-version: 0.0.1
+version: 0.1.0
 repository: https://github.com/ggsuite/gg_jira.git
 
 environment:
