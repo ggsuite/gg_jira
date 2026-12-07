@@ -1,0 +1,35 @@
+// @license
+// Copyright (c) ggsuite
+//
+// Use of this source code is governed by terms that can be
+// found in the LICENSE file in the root of this package.
+
+{
+  // The package name, as declared in pubspec.yaml / package.json.
+  "name": "gg_jira",
+
+  // 1-2 sentence summary about this repo.
+  "summary": "Two-way sync of the user stories of a project management repo with Jira Data Center/Server over REST API v2; exports the command GgJira (status, pull, push, token).",
+
+  // 1-3 bullet points: the problem space.
+  "domain": [
+    "Jira sync: compare by hashes in the issue property pmRepo, pull, push, renumber stories to their Jira key",
+    "Markup: Markdown to Jira wiki markup, wiki markup and HTML back to Markdown",
+    "Jira access: personal access token from JIRA_TOKEN, token guide, replaceable HTTP transport (JiraTransport.current)",
+  ],
+
+  // The repos this one depends on and the repos depending on it.
+  // Keep the reason or the API behind each entry, not just the name.
+  "interfaces": {
+    // "<repo-a>": "why / API"
+    "uses": {
+      "gg_log": "GgLog for the output",
+      "gg_process": "GgPlatformDelegate.environment, ggExitCode",
+    },
+
+    // "<repo-b>": "why / API"
+    "usedBy": {
+      "gg": "gg jira (GgJira); GgHost sets JiraTransport.current",
+    },
+  },
+}

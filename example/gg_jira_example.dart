@@ -9,5 +9,9 @@
 import 'package:gg_jira/gg_jira.dart';
 
 Future<void> main() async {
-  print(const GgJira().greet('World'));
+  // The Markdown of a story as it goes to Jira
+  const md =
+      '- [x] The list shows the first **10** runners\n'
+      '- [ ] Export as `PDF`';
+  print(const JiraMarkup().toWiki(md, (target) => target));
 }

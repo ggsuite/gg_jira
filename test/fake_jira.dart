@@ -1,0 +1,178 @@
+// @license
+// Copyright (c) ggsuite
+//
+// Use of this source code is governed by terms that can be
+// found in the LICENSE file in the root of this package.
+
+import 'dart:convert';
+import 'dart:io';
+
+/// A Jira server that keeps its issues in memory and speaks the part of
+/// the REST API v2 the sync uses. Answers 401 unless the token is
+/// `secret`.
+class FakeJira {
+  late HttpServer _server;
+  final issues = <String, Map<String, dynamic>>{};
+  final properties = <String, Map<String, dynamic>>{};
+  final remoteLinks = <String, Map<String, Map<String, dynamic>>>{};
+  final requests = <String>[];
+  var _next = 10;
+
+  // Eingegangen → In Progress → Done, and back
+  static const _workflow = {
+    'Eingegangen': ['In Progress'],
+    'In Progress': ['Eingegangen', 'Done'],
+    'Done': ['In Progress'],
+  };
+
+  String get url => 'http://${_server.address.host}:${_server.port}';
+
+  Future<void> start() async {
+    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server.listen(_handle);
+  }
+
+  Future<void> stop() => _server.close(force: true);
+
+  Map<String, dynamic> addIssue(
+    String key, {
+    required String summary,
+    List<String> labels = const ['sample_pm'],
+    String description = '',
+  }) {
+    final issue = {
+      'key': key,
+      'fields': <String, dynamic>{
+        'summary': summary,
+        'description': description,
+        'status': {'name': 'Eingegangen'},
+        'assignee': null,
+        'labels': labels,
+        'customfield_100': '',
+        'customfield_200': null,
+      },
+    };
+    issues[key] = issue;
+    return issue;
+  }
+
+  Map<String, dynamic> fields(String key) =>
+      issues[key]!['fields'] as Map<String, dynamic>;
+
+  void setSprint(String key, int id, String name) {
+    fields(key)['customfield_200'] = [
+      'com.atlassian.greenhopper.service.sprint.Sprint@1[id=$id,'
+          'rapidViewId=313,state=FUTURE,name=$name,goal=]',
+    ];
+  }
+
+  Future<void> _handle(HttpRequest req) async {
+    final body = await utf8.decoder.bind(req).join();
+    final path = req.uri.path.replaceFirst('/rest/api/2', '');
+    requests.add('${req.method} $path');
+    final res = req.response..headers.contentType = ContentType.json;
+
+    if (req.headers.value('authorization') != 'Bearer secret') {
+      res.statusCode = 401;
+      return res.close();
+    }
+    final input = body.isEmpty ? null : jsonDecode(body);
+
+    Future<void> send(Object? json, [int status = 200]) {
+      res.statusCode = status;
+      if (json != null) res.write(jsonEncode(json));
+      return res.close();
+    }
+
+    if (req.method == 'GET' && path == '/search') {
+      final label = RegExp(r'labels = "([^"]+)"')
+          .firstMatch(req.uri.queryParameters['jql']!)!
+          .group(1);
+      final found = issues.values
+          .where((i) => (i['fields']['labels'] as List).contains(label))
+          .toList();
+      return send({'total': found.length, 'issues': found});
+    }
+    if (req.method == 'POST' && path == '/issue') {
+      final key = 'ABC-${_next++}';
+      final f = (input as Map)['fields'] as Map;
+      addIssue(
+        key,
+        summary: f['summary'] as String,
+        labels: (f['labels'] as List).cast<String>(),
+      );
+      if (f['customfield_200'] == 42) setSprint(key, 42, 'MM');
+      return send({'key': key, 'id': '1'}, 201);
+    }
+
+    final m = RegExp(r'^/issue/([A-Z]+-\d+)(/[a-z]+)?(/pmRepo)?$')
+        .firstMatch(path);
+    if (m == null) return send({'error': 'unknown $path'}, 400);
+    final key = m.group(1)!;
+    final sub = m.group(2);
+    final issue = issues[key];
+    if (issue == null) return send(null, 404);
+
+    if (sub == null && req.method == 'GET') return send(issue);
+    if (sub == null && req.method == 'PUT') {
+      final f = (input as Map)['fields'] as Map? ?? {};
+      for (final e in f.entries) {
+        fields(key)[e.key as String] = e.key == 'assignee' && e.value != null
+            ? {'name': (e.value as Map)['name']}
+            : e.value;
+      }
+      final update = input['update'] as Map? ?? {};
+      for (final l in update['labels'] as List? ?? []) {
+        (fields(key)['labels'] as List).add((l as Map)['add']);
+      }
+      return send(null, 204);
+    }
+    if (sub == '/properties' && req.method == 'GET') {
+      final p = properties[key];
+      return p == null ? send(null, 404) : send({'key': 'pmRepo', 'value': p});
+    }
+    if (sub == '/properties' && req.method == 'PUT') {
+      properties[key] = (input as Map).cast<String, dynamic>();
+      return send(null, 200);
+    }
+    if (sub == '/transitions' && req.method == 'GET') {
+      final from = fields(key)['status']['name'] as String;
+      return send({
+        'transitions': [
+          for (final to in _workflow[from]!)
+            {
+              'id': to,
+              'name': 'to $to',
+              'to': {'name': to},
+            },
+        ],
+      });
+    }
+    if (sub == '/transitions' && req.method == 'POST') {
+      fields(key)['status'] = {'name': (input as Map)['transition']['id']};
+      return send(null, 204);
+    }
+    if (sub == '/remotelink' && req.method == 'POST') {
+      final map = (input as Map).cast<String, dynamic>();
+      remoteLinks.putIfAbsent(key, () => {})[map['globalId'] as String] = map;
+      return send({'id': 1}, 201);
+    }
+    return send({'error': 'unknown ${req.method} $path'}, 400);
+  }
+}
+
+/// The sample project management repo the tests work on.
+const sampleRepo = 'test/sample_folder/jira_sync/pm_repo';
+
+/// Copies [sampleRepo] into a new temporary folder and returns it.
+Directory copySampleRepo() {
+  final to = Directory.systemTemp.createTempSync('gg_jira_test_');
+  final from = Directory(sampleRepo);
+  for (final e in from.listSync(recursive: true).whereType<File>()) {
+    final rel = e.path.substring(from.path.length + 1);
+    File('${to.path}/$rel')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(e.readAsStringSync());
+  }
+  return to;
+}
