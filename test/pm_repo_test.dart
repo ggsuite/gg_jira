@@ -32,38 +32,66 @@ void main() {
   tearDown(() => root.deleteSync(recursive: true));
 
   group('PmRepo', () {
-    test('finds languages, the current quarter and the stories', () {
+    test('finds languages, the current quarter, epics and tickets', () {
       final repo = PmRepo.example(root: root.path);
       expect(repo.languages, ['de', 'en']);
       expect(repo.language, 'de');
       expect(repo.quarter, '2026-Q4');
-      expect(repo.storiesDir(), 'pm/de/2026-Q4/stories');
-      expect(repo.storiesDir('en'), 'pm/en/2026-Q4/stories');
-      expect(repo.stories().map((s) => s.basename), [
-        '001-anna-can-see-results.md',
-        'abc-7-ben-imports-races.md',
+      expect(repo.dir(ItemKind.epic), 'pm/de/2026-Q4/epics');
+      expect(repo.dir(ItemKind.ticket, 'en'), 'pm/en/2026-Q4/tickets');
+      expect(repo.items().map((s) => '${s.kind.name} ${s.basename}'), [
+        'epic 001-anna-can-see-results.md',
+        'epic abc-7-ben-imports-races.md',
+        'ticket 003-build-the-list.md',
+        'ticket 005-tidy-up-the-old-list.md',
+        'ticket 2026-12-05-004-write-the-import.md',
       ]);
       expect(_repo(language: 'en').language, 'en');
     });
 
-    test('has no stories without a stories folder', () {
-      Directory('${root.path}/pm/de/2026-Q4/stories')
-          .deleteSync(recursive: true);
-      expect(_repo().stories(), isEmpty);
+    test('has no items without their folders', () {
+      for (final kind in ItemKind.values) {
+        Directory('${root.path}/pm/de/2026-Q4/${kind.folder}')
+            .deleteSync(recursive: true);
+      }
+      expect(_repo().items(), isEmpty);
+    });
+
+    test('skips a ticket that does not parse, not an epic', () {
+      const ticket = 'pm/de/2026-Q4/tickets/notes.md';
+      final repo = _repo()..write(ticket, 'Notizen');
+      final warnings = <String>[];
+      expect(repo.items(warn: warnings.add), hasLength(5));
+      expect(warnings.single, startsWith('⚠ skipped: $ticket: the first'));
+      expect(repo.items(), hasLength(5));
+      repo.write('pm/de/2026-Q4/epics/notes.md', 'Notizen');
+      expect(repo.items, throwsA(isA<JiraException>()));
     });
 
     test('lists copies, reads, writes and renames', () {
       final repo = _repo();
-      expect(repo.copies('001-anna-can-see-results.md'), [
-        'pm/de/2026-Q4/stories/001-anna-can-see-results.md',
-        'pm/en/2026-Q4/stories/001-anna-can-see-results.md',
+      final anna = repo.readItem(
+        'pm/de/2026-Q4/epics/001-anna-can-see-results.md',
+      );
+      expect(anna.kind, ItemKind.epic);
+      expect(repo.copies(anna), [
+        'pm/de/2026-Q4/epics/001-anna-can-see-results.md',
+        'pm/en/2026-Q4/epics/001-anna-can-see-results.md',
       ]);
-      expect(repo.copies('missing.md'), isEmpty);
-      const file = 'pm/de/2026-Q4/stories/x.md';
+      final tidy = repo.readItem(
+        'pm/de/2026-Q4/tickets/005-tidy-up-the-old-list.md',
+      );
+      expect(tidy.kind, ItemKind.ticket);
+      expect(repo.copies(tidy), [
+        'pm/de/2026-Q4/tickets/005-tidy-up-the-old-list.md',
+      ]);
+      const file = 'pm/de/2026-Q4/epics/x.md';
+      expect(repo.exists(file), isFalse);
       repo.write(file, 'a');
+      expect(repo.exists(file), isTrue);
       expect(repo.read(file), 'a');
       repo.rename(file, 'y.md');
-      expect(repo.read('pm/de/2026-Q4/stories/y.md'), 'a');
+      expect(repo.read('pm/de/2026-Q4/epics/y.md'), 'a');
     });
 
     test('lists the Markdown of the current quarter and the READMEs', () {
@@ -86,7 +114,7 @@ void main() {
 
     test('links files on GitHub, Azure DevOps and the web', () {
       final repo = _repo();
-      const file = 'pm/de/2026-Q4/stories/a.md';
+      const file = 'pm/de/2026-Q4/epics/a.md';
       expect(
         repo.link(file),
         'https://github.com/example/sample_pm/blob/main/$file',

@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'item.dart';
 import 'jira_exception.dart';
 
 // #############################################################################
@@ -21,19 +22,31 @@ class JiraConfig {
     required this.project,
     required this.label,
     required this.repoUrl,
-    this.issueType = 'Story',
+    this.epicIssueType = 'Epic',
+    this.ticketIssueType = 'Story',
     this.language,
     this.sprint,
     this.repoBranch = 'main',
     this.acceptanceCriteriaField,
     this.sprintField,
     this.estimateField,
+    this.epicNameField,
+    this.epicLinkField,
     this.statusSection = 'Status',
     this.acceptanceCriteriaSection = 'Acceptance criteria',
-    this.descriptionSections = const [
-      'Story',
+    this.contributesToSection = 'Contributes to',
+    this.epicSections = const [
+      'Epic',
       'Not yet',
       'Tickets',
+      'Contributes to',
+      'Questions',
+    ],
+    this.ticketSections = const [
+      'Task',
+      'Not yet',
+      'Work steps',
+      'Affected repos',
       'Contributes to',
       'Questions',
     ],
@@ -43,6 +56,7 @@ class JiraConfig {
     this.leadRow = 'Lead',
     this.estimateRow = 'Estimate',
     this.statuses = const {},
+    this.done = const ['done', 'Done'],
     this.footer = 'Source: {link} in the project management repo.',
   });
 
@@ -55,6 +69,8 @@ class JiraConfig {
     language: language,
     acceptanceCriteriaField: 'customfield_100',
     sprintField: 'customfield_200',
+    epicNameField: 'customfield_300',
+    epicLinkField: 'customfield_400',
   );
 
   /// Builds the settings from the parsed [json] of `jira.jsonc`.
@@ -67,8 +83,22 @@ class JiraConfig {
         throw JiraException('jira.jsonc: "$key" is missing.');
       }
     }
+    if (json.containsKey('issueType')) {
+      throw const JiraException(
+        'jira.jsonc: "issueType" is gone. Replace it by "issueTypes", e.g. '
+        '{"epic": "Epic", "ticket": "Story"}.',
+      );
+    }
     final fields = _map(json['fields']);
     final sections = _map(json['sections']);
+    if (sections.containsKey('description')) {
+      throw const JiraException(
+        'jira.jsonc: "sections.description" is gone. Replace it by '
+        '"sections.epic" and "sections.ticket", the description sections '
+        'of each kind.',
+      );
+    }
+    final types = _map(json['issueTypes']);
     final rows = _map(json['statusFields']);
     const d = JiraConfig(baseUrl: '', project: '', label: '', repoUrl: '');
     return JiraConfig(
@@ -80,20 +110,24 @@ class JiraConfig {
       project: json['project'] as String,
       label: json['label'] as String,
       repoUrl: json['repoUrl'] as String,
-      issueType: json['issueType'] as String? ?? d.issueType,
+      epicIssueType: types['epic'] as String? ?? d.epicIssueType,
+      ticketIssueType: types['ticket'] as String? ?? d.ticketIssueType,
       language: json['language'] as String?,
       sprint: json['sprint'],
       repoBranch: json['repoBranch'] as String? ?? d.repoBranch,
       acceptanceCriteriaField: fields['acceptanceCriteria'] as String?,
       sprintField: fields['sprint'] as String?,
       estimateField: fields['estimate'] as String?,
+      epicNameField: fields['epicName'] as String?,
+      epicLinkField: fields['epicLink'] as String?,
       statusSection: sections['status'] as String? ?? d.statusSection,
       acceptanceCriteriaSection:
           sections['acceptanceCriteria'] as String? ??
           d.acceptanceCriteriaSection,
-      descriptionSections:
-          (sections['description'] as List<dynamic>?)?.cast<String>() ??
-          d.descriptionSections,
+      contributesToSection:
+          sections['contributesTo'] as String? ?? d.contributesToSection,
+      epicSections: _strings(sections['epic']) ?? d.epicSections,
+      ticketSections: _strings(sections['ticket']) ?? d.ticketSections,
       jiraRow: rows['jira'] as String? ?? d.jiraRow,
       statusRow: rows['status'] as String? ?? d.statusRow,
       sprintRow: rows['sprint'] as String? ?? d.sprintRow,
@@ -105,6 +139,7 @@ class JiraConfig {
               ? (e.value as List<dynamic>).cast<String>()
               : [e.value as String],
       },
+      done: _strings(json['done']) ?? d.done,
       footer: json['footer'] as String? ?? d.footer,
     );
   }
@@ -143,13 +178,21 @@ class JiraConfig {
   /// The repo the links in Jira lead to: Azure DevOps or GitHub.
   final String repoUrl;
 
-  /// The issue type of a story.
-  final String issueType;
+  /// The issue type of an epic.
+  final String epicIssueType;
+
+  /// The issue type of a ticket.
+  final String ticketIssueType;
+
+  /// The issue type of the items of [kind].
+  String issueType(ItemKind kind) =>
+      kind == ItemKind.epic ? epicIssueType : ticketIssueType;
 
   /// The language copy whose text goes to Jira; `null`: the first one.
   final String? language;
 
-  /// The sprint a new story goes into, as Jira expects it; `null`: none.
+  /// The sprint a ticket goes into when it is in no active or future
+  /// sprint, as Jira expects it, e.g. its id; `null`: none.
   final Object? sprint;
 
   /// The branch the links in Jira lead to.
@@ -164,14 +207,30 @@ class JiraConfig {
   /// The custom field of the estimate.
   final String? estimateField;
 
+  /// The custom field "Epic Name" Jira wants on an epic; `null`: none.
+  final String? epicNameField;
+
+  /// The custom field "Epic Link" of a ticket; `null`: none.
+  final String? epicLinkField;
+
   /// The section that holds the status table.
   final String statusSection;
 
   /// The section that holds the acceptance criteria.
   final String acceptanceCriteriaSection;
 
-  /// The sections that make up the description, in this order.
-  final List<String> descriptionSections;
+  /// The section of a ticket that links its epic.
+  final String contributesToSection;
+
+  /// The sections that make up the description of an epic, in this order.
+  final List<String> epicSections;
+
+  /// The sections that make up the description of a ticket, in this order.
+  final List<String> ticketSections;
+
+  /// The sections that make up the description of the items of [kind].
+  List<String> descriptionSections(ItemKind kind) =>
+      kind == ItemKind.epic ? epicSections : ticketSections;
 
   /// The row of the status table with the Jira key.
   final String jiraRow;
@@ -188,8 +247,11 @@ class JiraConfig {
   /// The row of the status table with the estimate.
   final String estimateRow;
 
-  /// The Jira statuses to walk to for each status of a story.
+  /// The Jira statuses to walk to for each status of an item.
   final Map<String, List<String>> statuses;
+
+  /// The statuses of a finished item; one without Jira key is not synced.
+  final List<String> done;
 
   /// The last line of the description; `{link}` is the link to the file.
   final String footer;
@@ -201,6 +263,9 @@ class JiraConfig {
   // ...........................................................................
   static Map<String, dynamic> _map(Object? value) =>
       value is Map<String, dynamic> ? value : const {};
+
+  static List<String>? _strings(Object? value) =>
+      (value as List<dynamic>?)?.cast<String>();
 }
 
 // #############################################################################

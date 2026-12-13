@@ -184,7 +184,10 @@ class JiraClient {
     'status',
     'assignee',
     'labels',
+    'issuetype',
     ?config.acceptanceCriteriaField,
     ?config.sprintField,
+    ?config.epicNameField,
+    ?config.epicLinkField,
   ].join(',');
 }

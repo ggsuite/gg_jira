@@ -1,6 +1,6 @@
 # ABC-7: MM | Ben importiert Rennen
 
-## Story
+## Epic
 
 > Ben, Veranstalter, benötigt einen Import, um Rennen nicht abzutippen.
 

@@ -9,13 +9,20 @@ import 'dart:io';
 
 /// A Jira server that keeps its issues in memory and speaks the part of
 /// the REST API v2 the sync uses. Answers 401 unless the token is
-/// `secret`.
+/// `secret`. Custom fields: 100 acceptance criteria, 200 sprint, 300 Epic
+/// Name — required on a new epic, as in Jira Data Center —, 400 Epic Link.
 class FakeJira {
   late HttpServer _server;
   final issues = <String, Map<String, dynamic>>{};
   final properties = <String, Map<String, dynamic>>{};
   final remoteLinks = <String, Map<String, Map<String, dynamic>>>{};
   final requests = <String>[];
+
+  /// The fields of each create, in order.
+  final created = <Map<String, dynamic>>[];
+
+  /// The names of the sprints a sprint id is set to.
+  final sprintNames = <int, String>{42: 'MM'};
   var _next = 10;
 
   // Eingegangen → In Progress → Done, and back
@@ -39,6 +46,7 @@ class FakeJira {
     required String summary,
     List<String> labels = const ['sample_pm'],
     String description = '',
+    String type = 'Story',
   }) {
     final issue = {
       'key': key,
@@ -48,8 +56,11 @@ class FakeJira {
         'status': {'name': 'Eingegangen'},
         'assignee': null,
         'labels': labels,
+        'issuetype': {'name': type},
         'customfield_100': '',
         'customfield_200': null,
+        'customfield_300': null,
+        'customfield_400': null,
       },
     };
     issues[key] = issue;
@@ -59,10 +70,10 @@ class FakeJira {
   Map<String, dynamic> fields(String key) =>
       issues[key]!['fields'] as Map<String, dynamic>;
 
-  void setSprint(String key, int id, String name) {
+  void setSprint(String key, int id, String name, {String state = 'FUTURE'}) {
     fields(key)['customfield_200'] = [
       'com.atlassian.greenhopper.service.sprint.Sprint@1[id=$id,'
-          'rapidViewId=313,state=FUTURE,name=$name,goal=]',
+          'rapidViewId=313,state=$state,name=$name,goal=]',
     ];
   }
 
@@ -94,14 +105,22 @@ class FakeJira {
       return send({'total': found.length, 'issues': found});
     }
     if (req.method == 'POST' && path == '/issue') {
-      final key = 'ABC-${_next++}';
       final f = (input as Map)['fields'] as Map;
+      final type = (f['issuetype'] as Map)['name'] as String;
+      if (type == 'Epic' && f['customfield_300'] == null) {
+        return send({
+          'errors': {'customfield_300': 'Epic Name is required.'},
+        }, 400);
+      }
+      final key = 'ABC-${_next++}';
+      created.add(f.cast<String, dynamic>());
       addIssue(
         key,
         summary: f['summary'] as String,
         labels: (f['labels'] as List).cast<String>(),
+        type: type,
       );
-      if (f['customfield_200'] == 42) setSprint(key, 42, 'MM');
+      fields(key)['customfield_300'] = f['customfield_300'];
       return send({'key': key, 'id': '1'}, 201);
     }
 
@@ -117,6 +136,11 @@ class FakeJira {
     if (sub == null && req.method == 'PUT') {
       final f = (input as Map)['fields'] as Map? ?? {};
       for (final e in f.entries) {
+        if (e.key == 'customfield_200' && e.value is int) {
+          final id = e.value as int;
+          setSprint(key, id, sprintNames[id] ?? 'Sprint $id');
+          continue;
+        }
         fields(key)[e.key as String] = e.key == 'assignee' && e.value != null
             ? {'name': (e.value as Map)['name']}
             : e.value;

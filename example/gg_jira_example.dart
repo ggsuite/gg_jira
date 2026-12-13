@@ -9,7 +9,7 @@
 import 'package:gg_jira/gg_jira.dart';
 
 Future<void> main() async {
-  // The Markdown of a story as it goes to Jira
+  // The Markdown of an epic as it goes to Jira
   const md =
       '- [x] The list shows the first **10** runners\n'
       '- [ ] Export as `PDF`';

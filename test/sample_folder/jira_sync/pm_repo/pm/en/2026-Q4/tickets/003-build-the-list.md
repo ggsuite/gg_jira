@@ -1,6 +1,17 @@
 # 003: Build the list
 
+## Task
+
+Build the result list.
+
+## Status
+
+|   Field | Value   |
+| ------: | ------- |
+| Status: | Entwurf |
+|   Lead: | Anna    |
+
 ## Contributes to
 
-- Stories
-  - [001](../stories/001-anna-can-see-results.md): Anna can see results
+- Epics
+  - [001](../epics/001-anna-can-see-results.md): Anna can see results

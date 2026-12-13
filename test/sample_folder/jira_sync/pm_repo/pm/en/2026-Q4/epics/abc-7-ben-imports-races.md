@@ -1,6 +1,6 @@
 # ABC-7: MM | Ben imports races
 
-## Story
+## Epic
 
 > Ben, organizer, needs an import, not to type in races.
 

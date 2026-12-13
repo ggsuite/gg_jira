@@ -1,22 +1,30 @@
 {
-  // The Jira project the stories of this sample repo go to
+  // The Jira project the epics and tickets of this sample repo go to
   "baseUrl": "https://jira.example.com",
   "project": "ABC",
   "label": "sample_pm",
   "language": "de",
+  // Tickets in no active or future sprint go into this one
   "sprint": 42,
+  "issueTypes": { "epic": "Epic", "ticket": "Story" },
+  "done": ["done", "Done", "erledigt"],
   "repoUrl": "https://dev.azure.com/sample-org/sample/_git/sample_pm",
   "fields": {
     "acceptanceCriteria": "customfield_100",
     "sprint": "customfield_200",
+    "epicName": "customfield_300",
+    "epicLink": "customfield_400",
   },
   "sections": {
     "status": "Status",
     "acceptanceCriteria": "Akzeptanzkriterien",
-    "description": [
-      "Story",
+    "contributesTo": "Zahlt ein auf",
+    "epic": ["Epic", "Noch nicht", "Tickets", "Zahlt ein auf", "Fragen"],
+    "ticket": [
+      "Aufgabe",
       "Noch nicht",
-      "Tickets",
+      "Arbeitsschritte",
+      "Betroffene Repos",
       "Zahlt ein auf",
       "Fragen",
     ],

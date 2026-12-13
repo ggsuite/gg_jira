@@ -147,7 +147,8 @@ void main() {
         t.requests.single,
         endsWith(
           '/issue/ABC-1?fields=summary,description,status,assignee,labels,'
-          'customfield_100,customfield_200',
+          'issuetype,customfield_100,customfield_200,customfield_300,'
+          'customfield_400',
         ),
       );
     });
