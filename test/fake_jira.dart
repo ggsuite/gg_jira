@@ -21,6 +21,10 @@ class FakeJira {
   /// The fields of each create, in order.
   final created = <Map<String, dynamic>>[];
 
+  /// The user a transition assigns the issue to, like a workflow post
+  /// function that assigns the issue to whoever moves it; `null`: none.
+  Map<String, dynamic>? assignOnTransition;
+
   /// The names of the sprints a sprint id is set to.
   final sprintNames = <int, String>{42: 'MM'};
   var _next = 10;
@@ -174,6 +178,7 @@ class FakeJira {
     }
     if (sub == '/transitions' && req.method == 'POST') {
       fields(key)['status'] = {'name': (input as Map)['transition']['id']};
+      if (assignOnTransition case final user?) fields(key)['assignee'] = user;
       return send(null, 204);
     }
     if (sub == '/remotelink' && req.method == 'POST') {

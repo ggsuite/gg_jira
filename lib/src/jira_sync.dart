@@ -532,6 +532,12 @@ class JiraSync {
         },
       }),
     ]);
+    // A workflow may assign the issue to whoever moves it; the lead wins
+    if (target != null && fields.containsKey('assignee')) {
+      await jira.call('PUT', '/issue/$key', {
+        'fields': {'assignee': fields['assignee']},
+      });
+    }
     if (moved != true) {
       notes.add(
         'Jira offers no way to "${target!.last}"; move it in Jira, or give '

@@ -557,6 +557,26 @@ void main() {
       expect(out, contains('✓ took over sprint into 1 file(s)'));
     });
 
+    test('the lead stays the assignee when the workflow reassigns', () async {
+      await _run(['push', '--all', '--write']);
+      jira.assignOnTransition = {'name': 'mover'};
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_annaNew');
+        file.writeAsStringSync(
+          file.readAsStringSync().replaceFirst(
+            RegExp(r'Status:(\s*)\| Entwurf'),
+            'Status: | in Arbeit',
+          ),
+        );
+      }
+      final (code, out) = await _run(['push', '--all', '--write']);
+      expect(code, 0, reason: out);
+      expect(jira.fields('ABC-10')['status'], {'name': 'In Progress'});
+      expect(jira.fields('ABC-10')['assignee'], {'name': 'anna'});
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+    });
+
     test('push moves the Jira status along the workflow', () async {
       await _run(['push', '--all', '--write']);
       for (final dir in [_de, _en]) {
