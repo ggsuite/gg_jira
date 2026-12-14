@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-14
 
 ### Added
 
@@ -26,12 +26,6 @@ the old keys fail with a hint
 - Breaking: the snapshot holds the issue type and the epic link, so items
 synced with 0.1 show as changed in Jira once
 - Sync epics and tickets with Jira
-
-Epics become issues of the type Epic, tickets issues linked to their epic
-Finished items without Jira key stay out
-push takes the files or --all; without either it sends nothing
-A ticket in no active or future sprint goes into the sprint of jira.jsonc
-jira.jsonc: issueTypes, done, fields.epicName, fields.epicLink, sections.epic, sections.ticket, sections.contributesTo
 
 ## 0.1.0 - 2026-12-07
 
