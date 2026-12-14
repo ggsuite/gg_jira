@@ -1,19 +1,19 @@
 # 001: MM | Anna kann Ergebnisse sehen
 
-## Story
+## Epic
 
 > Anna, [Zeitnehmerin](../team/roles.md#zeitnehmerin), benötigt eine
 > Ergebnisliste, um zu sehen, wer gewonnen hat.
 
 ## Status
 
-|    Feld | Wert                        |
-| ------: | --------------------------- |
-|   Jira: | `001`, vorläufig            |
-| Status: | Entwurf                     |
-| Sprint: | ABC-2026-49/50, Primärstory |
-|   Lead: | Anna                        |
-| Source: | Gabriel, 2026-12-01         |
+|    Feld | Wert                       |
+| ------: | -------------------------- |
+|   Jira: | `001`, vorläufig           |
+| Status: | Entwurf                    |
+| Sprint: | ABC-2026-49/50, Primärepic |
+|   Lead: | Anna                       |
+| Source: | Gabriel, 2026-12-01        |
 
 ## Akzeptanzkriterien
 

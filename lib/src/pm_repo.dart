@@ -8,13 +8,13 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'item.dart';
 import 'jira_config.dart';
 import 'jira_exception.dart';
-import 'story.dart';
 
 // #############################################################################
 /// The files of a project management repo the Jira sync reads and writes:
-/// the stories of the current quarter in every language.
+/// the epics and tickets of the current quarter in every language.
 class PmRepo {
   /// Constructor
   PmRepo({required this.root, required this.config})
@@ -33,34 +33,38 @@ class PmRepo {
       PmRepo(root: root, config: config ?? JiraConfig.example());
 
   // ...........................................................................
-  /// The stories folder of [lang], relative to the root.
-  String storiesDir([String? lang]) =>
-      'pm/${lang ?? language}/$quarter/stories';
+  /// The folder of the items of [kind] in [lang], relative to the root.
+  String dir(ItemKind kind, [String? lang]) =>
+      'pm/${lang ?? language}/$quarter/${kind.folder}';
 
-  /// The stories of the language that goes to Jira, sorted by file name.
-  List<Story> stories() {
-    final dir = Directory(p.join(root, storiesDir()));
-    if (!dir.existsSync()) return [];
-    final names =
-        dir
-            .listSync()
-            .whereType<File>()
-            .map((f) => p.basename(f.path))
-            .where((n) => n.endsWith('.md') && !n.startsWith('000-'))
-            .toList()
-          ..sort();
-    return [for (final n in names) readStory('${storiesDir()}/$n')];
-  }
-
-  /// Reads and parses the story [file].
-  Story readStory(String file) => Story.parse(file, read(file), config);
-
-  /// The language copies of the story [basename] that exist.
-  List<String> copies(String basename) => [
-    for (final lang in languages)
-      if (File(p.join(root, storiesDir(lang), basename)).existsSync())
-        '${storiesDir(lang)}/$basename',
+  /// The epics and then the tickets of the language that goes to Jira,
+  /// each sorted by file name. A ticket that does not parse is left out
+  /// with a line to [warn].
+  List<PlanItem> items({void Function(String message)? warn}) => [
+    for (final kind in ItemKind.values)
+      for (final name in _names(kind))
+        ?_tryRead('${dir(kind)}/$name', kind, warn),
   ];
+
+  /// Reads and parses the item [file]; its folder tells the kind.
+  PlanItem readItem(String file) => PlanItem.parse(
+    file,
+    read(file),
+    config,
+    kind: p.posix.basename(p.posix.dirname(file)) == ItemKind.epic.folder
+        ? ItemKind.epic
+        : ItemKind.ticket,
+  );
+
+  /// The language copies of [item] that exist.
+  List<String> copies(PlanItem item) => [
+    for (final lang in languages)
+      if (File(p.join(root, dir(item.kind, lang), item.basename)).existsSync())
+        '${dir(item.kind, lang)}/${item.basename}',
+  ];
+
+  /// Whether [file], relative to the root, exists.
+  bool exists(String file) => File(p.join(root, file)).existsSync();
 
   /// Reads [file], relative to the root.
   String read(String file) => File(p.join(root, file)).readAsStringSync();
@@ -74,7 +78,7 @@ class PmRepo {
       File(p.join(root, file))
           .renameSync(p.join(root, p.posix.dirname(file), basename));
 
-  /// The Markdown files that may link a story: the current quarter of every
+  /// The Markdown files that may link an item: the current quarter of every
   /// language and the READMEs. Older quarters are never changed.
   List<String> markdownFiles() {
     final out = <String>[];
@@ -151,6 +155,34 @@ class PmRepo {
   // ######################
   // Private
   // ######################
+
+  // ...........................................................................
+  List<String> _names(ItemKind kind) {
+    final folder = Directory(p.join(root, dir(kind)));
+    if (!folder.existsSync()) return [];
+    return folder
+        .listSync()
+        .whereType<File>()
+        .map((f) => p.basename(f.path))
+        .where((n) => n.endsWith('.md') && !n.startsWith('000-'))
+        .toList()
+      ..sort();
+  }
+
+  // ...........................................................................
+  PlanItem? _tryRead(
+    String file,
+    ItemKind kind,
+    void Function(String message)? warn,
+  ) {
+    try {
+      return readItem(file);
+    } on JiraException catch (e) {
+      if (kind == ItemKind.epic) rethrow;
+      warn?.call('⚠ skipped: $e');
+      return null;
+    }
+  }
 
   // ...........................................................................
   static List<String> _languages(String root) {

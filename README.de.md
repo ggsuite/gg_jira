@@ -13,16 +13,16 @@ found in the LICENSE file in the root of this package.
 [![CI](https://github.com/ggsuite/gg_jira/actions/workflows/quick_check.yaml/badge.svg)](https://github.com/ggsuite/gg_jira/actions/workflows/quick_check.yaml)
 [![pub package](https://img.shields.io/pub/v/gg_jira.svg)](https://pub.dev/packages/gg_jira)
 
-Gleicht die User Stories eines Projektmanagement-Repos in beide Richtungen
-mit Jira ab: status, pull und push über die REST-API von Jira.
+Gleicht die Epics und Tickets eines Projektmanagement-Repos in beide
+Richtungen mit Jira ab: status, pull und push über die REST-API von Jira.
 
 ## Motivation
 
-Die Stories eines Projekts werden im Repo geplant, die Stakeholder lesen
-sie aber in Jira und planen dort die Sprints. `gg_jira` hält beide Seiten
-gleich: Das Repo bleibt die Quelle der Wahrheit, keine Änderung in Jira
-geht verloren, und eine neue Story kommt erst nach Jira, wenn jemand sie
-schickt.
+Die Epics und Tickets eines Projekts werden im Repo geplant, die
+Stakeholder lesen sie aber in Jira und planen dort die Sprints. `gg_jira`
+hält beide Seiten gleich: Das Repo bleibt die Quelle der Wahrheit, keine
+Änderung in Jira geht verloren, und nichts kommt nach Jira, ohne dass
+jemand es schickt.
 
 ## Installation
 
@@ -35,16 +35,44 @@ dart pub add gg_jira
 `GgJira` ist ein Befehl mit vier Unterbefehlen. Im Repo ausführen:
 
 ```bash
-jira status                  # was neu, geändert oder im Konflikt ist
-jira pull [--write]          # was sich in Jira geändert hat; --write übernimmt Sprint und Lead
-jira push [files] [--write]  # Stories anlegen und aktualisieren; --resolved <file>
-jira token                   # wie man das Jira-Token erstellt und setzt
+jira status                        # was neu, geändert oder im Konflikt ist
+jira pull [--write]                # was sich in Jira geändert hat; --write übernimmt Sprint und Lead
+jira push [files] [--all] [--write] # Epics und Tickets anlegen und aktualisieren; --resolved <file>
+jira token                         # wie man das Jira-Token erstellt und setzt
 ```
+
+Abgeglichen werden die Dateien in `pm/<lang>/<yyyy>-Q<n>/epics` und
+`pm/<lang>/<yyyy>-Q<n>/tickets` des neuesten Quartals, ohne `000-*`. Ihre
+erste Zeile ist `# <Nummer>: <Titel>`.
+
+`push` schickt nur, was man ihm sagt: die genannten Dateien, Epics oder
+Tickets, oder mit `--all` alle, die im Repo neu oder geändert sind, Epics
+zuerst. Ohne Dateien und ohne `--all` schickt es nichts und endet mit 1.
+Ohne `--write` zeigt es nur, was es schicken würde.
+
+- Ein neues Element bekommt seinen Jira-Schlüssel: Dateiname, Titelzeile,
+  Zeile `Jira` — fehlt sie, über der Zeile `Status` eingefügt — und jeder
+  Link im aktuellen Quartal und in den READMEs. Aus `004-x.md` wird
+  `abc-12-x.md`, aus `2026-12-05-004-x.md` wird `2026-12-05-abc-12-x.md`
+- Der Schlüssel eines Elements ist seine Zeile `Jira`, sonst die Nummer
+  seiner Titelzeile oder sein Dateiname, wenn sie ein Schlüssel des
+  Projekts ist
+- Ein Ticket verweist auf sein Epic: der erste Link auf `epics/<Datei>.md`
+  in seinem Abschnitt „Contributes to"
+- Ein Ticket in keinem aktiven oder künftigen Sprint kommt bei jedem Push
+  in `sprint` aus `jira.jsonc`; Epics bekommen nie einen Sprint, und es
+  wird nie ein Sprint angelegt
+- Ein fertiges Element (Status in `done`) ohne Jira-Schlüssel wird nie
+  abgeglichen
+- Ein Issue, dessen Typ nicht zur Art passt, wird abgelehnt; erst in Jira
+  auf den richtigen Typ verschieben
 
 Die Einstellungen stehen in `jira.jsonc` im Wurzelordner des Repos, das
 persönliche Zugriffstoken in der Umgebungsvariable `JIRA_TOKEN`. Ohne
 Token, oder mit einem, das Jira ablehnt, gibt jeder Befehl die Anleitung
-zum Token aus.
+zum Token aus. Die Schlüssel von `jira.jsonc` mit ihren Vorgaben stehen in
+der [englischen README](README.md#usage); `issueType` und
+`sections.description` aus 0.1 werden mit einem Hinweis abgelehnt.
 
 Die Umwandlungen lassen sich auch einzeln nutzen:
 
@@ -52,7 +80,7 @@ Die Umwandlungen lassen sich auch einzeln nutzen:
 import 'package:gg_jira/gg_jira.dart';
 
 Future<void> main() async {
-  // Das Markdown einer Story, wie es nach Jira geht
+  // Das Markdown eines Epics, wie es nach Jira geht
   const md =
       '- [x] The list shows the first **10** runners\n'
       '- [ ] Export as `PDF`';
@@ -70,13 +98,13 @@ Ausgabe:
 ## Grenzen
 
 - Nur Jira Data Center und Server; Jira Cloud braucht eine andere Art Token
-- Nur die Stories des aktuellen Quartals werden abgeglichen
-- Legt keine Sprints und keine Epics an; setzt nur den Sprint einer neuen
-  Story
+- Nur die Epics und Tickets des aktuellen Quartals werden abgeglichen
+- Legt keine Sprints an; setzt ein Ticket nur in den Sprint aus
+  `jira.jsonc`
 
 ## Funktionsweise
 
-- Eine Story ist ein Issue mit dem Label des Repos
+- Ein Epic oder Ticket ist ein Issue mit dem Label des Repos
 - Nach jedem Push hält die Issue-Property `pmRepo` einen Hash der Datei und
   der Jira-Seite; `status` vergleicht beide und erkennt, was sich wo
   geändert hat

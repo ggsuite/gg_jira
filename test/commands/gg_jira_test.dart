@@ -54,7 +54,7 @@ void main() {
   setUp(() async {
     jira = FakeJira();
     await jira.start();
-    jira.addIssue('ABC-7', summary: 'MM | Ben importiert Rennen');
+    jira.addIssue('ABC-7', summary: 'MM | Ben importiert Rennen', type: 'Epic');
     repo = copySampleRepo();
   });
 
@@ -74,7 +74,7 @@ void main() {
       }
     });
 
-    test('status lists where each story stands', () async {
+    test('status lists where each epic and ticket stands', () async {
       final (code, out) = await _run(['status']);
       expect(code, 0, reason: out);
       expect(out, contains('new in repo'));
@@ -87,7 +87,7 @@ void main() {
       expect(out, contains('not linked yet'));
     });
 
-    test('push sends the named stories and fails on a held one', () async {
+    test('push sends the named items and fails on a held one', () async {
       final (code, out) = await _run(['push', 'abc-7-ben-imports-races.md']);
       expect(code, 1);
       expect(out, contains('work in the changes from Jira first'));
@@ -102,11 +102,23 @@ void main() {
       expect(out2, contains('✓ updated ABC-7'));
     });
 
+    test('push sends nothing without files or --all', () async {
+      final (code, out) = await _run(['push', '--write']);
+      expect(code, 1);
+      expect(out, contains('Nothing pushed.'));
+      expect(jira.issues.keys, ['ABC-7']);
+
+      final (code2, out2) = await _run(['push', '--all', '--write']);
+      expect(code2, 0, reason: out2);
+      expect(out2, contains('✓ created ABC-10 epic'));
+      expect(out2, contains('✓ created ABC-11 ticket'));
+    });
+
     test('push names its files in the usage', () {
       final runner = CommandRunner<void>('gg', 'gg')
         ..addCommand(GgJira.example());
       final push = runner.commands['jira']!.subcommands['push']!;
-      expect(push.invocation, 'gg jira push [files]');
+      expect(push.invocation, 'gg jira push [files] [--all]');
     });
 
     test('says what to do when the token is missing or rejected', () async {

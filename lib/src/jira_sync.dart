@@ -10,17 +10,17 @@ import 'package:crypto/crypto.dart';
 import 'package:gg_log/gg_log.dart';
 import 'package:path/path.dart' as p;
 
+import 'item.dart';
 import 'jira_client.dart';
 import 'jira_config.dart';
 import 'jira_exception.dart';
 import 'jira_markup.dart';
 import 'pm_repo.dart';
-import 'story.dart';
 
 // #############################################################################
-/// Where a story stands between the repo and Jira.
+/// Where an epic or ticket stands between the repo and Jira.
 enum JiraState {
-  /// The story has no Jira number yet.
+  /// The item has no Jira key yet.
   newInRepo('new in repo'),
 
   /// The file changed since the last sync.
@@ -32,13 +32,13 @@ enum JiraState {
   /// Both changed since the last sync.
   conflict('conflict'),
 
-  /// The story names an issue the sync has never written.
+  /// The item names an issue the sync has never written.
   notLinkedYet('not linked yet'),
 
-  /// An issue with the label of the repo that has no story file.
+  /// An issue with the label of the repo that has no file.
   newInJira('new in Jira'),
 
-  /// The story names an issue that does not exist.
+  /// The item names an issue that does not exist.
   missingInJira('missing in Jira'),
 
   /// Nothing to do.
@@ -51,29 +51,38 @@ enum JiraState {
 }
 
 // #############################################################################
-/// One story or issue with its [state].
+/// One epic, ticket or issue with its [state].
 class JiraEntry {
   /// Constructor
   const JiraEntry({
     required this.state,
-    this.story,
+    required this.kind,
+    this.item,
     this.issue,
     this.property,
     this.snapshot,
+    this.expectedType,
   });
 
   /// A realistic instance; tests pass only what they care about.
-  factory JiraEntry.example({JiraState? state}) =>
-      JiraEntry(state: state ?? JiraState.newInRepo, story: Story.example());
+  factory JiraEntry.example({JiraState? state}) => JiraEntry(
+    state: state ?? JiraState.newInRepo,
+    kind: ItemKind.epic,
+    item: PlanItem.example(),
+  );
 
   // ...........................................................................
-  /// Where the story stands.
+  /// Where the item stands.
   final JiraState state;
 
-  /// The story file; `null` for a story that exists only in Jira.
-  final Story? story;
+  /// Whether it is an epic or a ticket; for an issue without file, as its
+  /// issue type says.
+  final ItemKind kind;
 
-  /// The issue; `null` for a story that is not in Jira.
+  /// The file; `null` for an issue that exists only in Jira.
+  final PlanItem? item;
+
+  /// The issue; `null` for an item that is not in Jira.
   final JiraJson? issue;
 
   /// The issue property `pmRepo` the last sync wrote.
@@ -85,17 +94,32 @@ class JiraEntry {
   /// What the sync compares on the Jira side, see [JiraSync.snapshot].
   final JiraJson? snapshot;
 
-  /// One line: state, key and file.
+  /// The issue type the item needs; `null` for an issue without file.
+  final String? expectedType;
+
+  /// The issue type in Jira when it is not [expectedType], else `null`.
+  String? get wrongType {
+    final type = snapshot?['type'] as String?;
+    return expectedType == null || type == null || type == expectedType
+        ? null
+        : type;
+  }
+
+  /// One line: state, kind, key and file.
   String describe() {
-    final name = story?.basename ?? issue!['key'] as String;
-    final key = story?.key ?? issue?['key'] as String? ?? story!.number;
-    return '${state.label.padRight(16)} ${key.padRight(10)} $name';
+    final name = item?.basename ?? issue!['key'] as String;
+    final key = item?.key ?? issue?['key'] as String? ?? item!.number;
+    final wrong = wrongType == null
+        ? ''
+        : ' (type $wrongType in Jira, expected $expectedType)';
+    return '${state.label.padRight(16)} ${kind.name.padRight(7)} '
+        '${key.padRight(10)} $name$wrong';
   }
 }
 
 // #############################################################################
-/// Syncs the user stories of a project management repo with Jira, in both
-/// directions. Only stories go to Jira; tickets stay in the repo.
+/// Syncs the epics and tickets of a project management repo with Jira, in
+/// both directions.
 class JiraSync {
   /// Constructor
   JiraSync({required this.repo, required this.jira, required this.ggLog});
@@ -112,10 +136,12 @@ class JiraSync {
   );
 
   // ...........................................................................
-  /// Lists where each story stands; changes nothing.
+  /// Lists where each epic and ticket stands; changes nothing.
   Future<List<JiraEntry>> status() async {
     final entries = await compare();
-    if (entries.isEmpty) ggLog('No stories in the repo and none in Jira.');
+    if (entries.isEmpty) {
+      ggLog('No epics or tickets in the repo and none in Jira.');
+    }
     for (final e in entries) {
       ggLog(e.describe());
     }
@@ -123,7 +149,7 @@ class JiraSync {
   }
 
   // ...........................................................................
-  /// Shows what changed in Jira and the stories that exist only there;
+  /// Shows what changed in Jira and the issues that exist only there;
   /// with [write] takes over sprint and lead into every language copy.
   Future<List<JiraEntry>> pull({bool write = false}) async {
     final entries = await compare();
@@ -148,7 +174,7 @@ class JiraSync {
     }
     if (relevant.isNotEmpty) {
       ggLog(
-        '\nWork the remaining changes into every language copy of the story, '
+        '\nWork the remaining changes into every language copy of the file, '
         'then push it with --resolved <file>.',
       );
     }
@@ -156,35 +182,51 @@ class JiraSync {
   }
 
   // ...........................................................................
-  /// Creates and updates the stories in Jira: the [files] and [resolved]
-  /// stories; without any, every story that is new or changed in the repo.
-  /// Only [write] sends them. Returns `false` when a story was held back.
+  /// Creates and updates epics and tickets in Jira: the [files] and the
+  /// [resolved] ones, and with [all] every one that is new or changed in
+  /// the repo; epics before tickets. Without any it sends nothing. Only
+  /// [write] sends them. Returns `false` when nothing was named or an item
+  /// was held back.
   Future<bool> push({
     List<String> files = const [],
     List<String> resolved = const [],
+    bool all = false,
     bool write = false,
   }) async {
-    final entries = await compare();
     final resolvedNames = resolved.map(_basename).toList();
     final named = [...files.map(_basename), ...resolvedNames];
+    if (named.isEmpty && !all) {
+      ggLog(
+        'Nothing pushed. Name the epic and ticket files to push, or pass '
+        '--all for every one that is new or changed in the repo.',
+      );
+      return false;
+    }
+    final entries = await compare();
     for (final n in named) {
-      if (!entries.any((e) => e.story?.basename == n)) {
-        throw JiraException('$n is not a story of ${repo.storiesDir()}.');
+      if (!entries.any((e) => e.item?.basename == n)) {
+        throw JiraException(
+          '$n is no epic of ${repo.dir(ItemKind.epic)} and no ticket of '
+          '${repo.dir(ItemKind.ticket)}; a finished one without Jira key is '
+          'not synced.',
+        );
       }
     }
     final selected = entries.where((e) {
-      if (e.story == null) return false;
-      if (named.isNotEmpty) return named.contains(e.story!.basename);
-      return e.state == JiraState.newInRepo ||
-          e.state == JiraState.changedInRepo;
+      if (e.item == null) return false;
+      if (named.contains(e.item!.basename)) return true;
+      return all &&
+          (e.state == JiraState.newInRepo ||
+              e.state == JiraState.changedInRepo);
     }).toList();
     if (selected.isEmpty) {
       ggLog('Nothing to push.');
       return true;
     }
     var ok = true;
+    final sent = <(String, PlanItem)>[];
     for (final e in selected) {
-      final isResolved = resolvedNames.contains(e.story!.basename);
+      final isResolved = resolvedNames.contains(e.item!.basename);
       if (!_mayPush(e, isResolved)) {
         ok = false;
         continue;
@@ -198,36 +240,61 @@ class JiraSync {
         ggLog('→ ${create ? 'create' : 'update'} ${e.describe()}');
         continue;
       }
-      await _send(e, create: create);
+      sent.add(await _send(e, create: create));
+    }
+    // A later create of this push may have rewritten the links of an item
+    // sent before; it goes once more
+    for (final (key, item) in sent) {
+      final now = repo.readItem(item.file);
+      if (now.text == item.text) continue;
+      final notes = await _sendItem(now, key);
+      ggLog(
+        '✓ updated $key ${now.kind.name} ${now.basename}'
+        '${_notes(['links changed by this push', ...notes])}',
+      );
     }
     if (!write) ggLog('\nDry run. Add --write to send it.');
     return ok;
   }
 
-  /// How many stories [compare] reads from Jira at once.
+  /// How many items [compare] reads from Jira at once.
   static const parallelRequests = 10;
 
   // ...........................................................................
-  /// Compares every story of the repo with its issue, and lists the issues
-  /// with the label of the repo that have no story.
+  /// Compares every epic and ticket of the repo with its issue, and lists
+  /// the issues with the label of the repo that have no file. A finished
+  /// item without Jira key is left out.
   Future<List<JiraEntry>> compare() async {
-    final stories = repo.stories();
+    final items = repo
+        .items(warn: ggLog)
+        .where(
+          (i) =>
+              i.key != null ||
+              !config.done.contains(i.status[config.statusRow]),
+        )
+        .toList();
     final byKey = {for (final i in await jira.labelled()) i['key']: i};
-    // A few stories at once, not one after the other, nor all at once
+    // A few items at once, not one after the other, nor all at once
     final result = <JiraEntry>[];
-    for (var i = 0; i < stories.length; i += parallelRequests) {
+    for (var i = 0; i < items.length; i += parallelRequests) {
       result.addAll(
         await Future.wait(
-          stories.skip(i).take(parallelRequests).map((s) => _entry(s, byKey)),
+          items.skip(i).take(parallelRequests).map((s) => _entry(s, byKey)),
         ),
       );
     }
     for (final issue in byKey.values) {
+      final f = issue['fields'] as JiraJson;
+      final type = (f['issuetype'] as JiraJson?)?['name'];
+      final kind = type == config.epicIssueType
+          ? ItemKind.epic
+          : ItemKind.ticket;
       result.add(
         JiraEntry(
           state: JiraState.newInJira,
+          kind: kind,
           issue: issue,
-          snapshot: snapshot(issue),
+          snapshot: snapshot(issue, kind),
         ),
       );
     }
@@ -235,30 +302,46 @@ class JiraSync {
   }
 
   // ...........................................................................
-  /// What the sync compares on the Jira side of [issue]: summary, status,
-  /// assignee, the last sprint and the hashes of the texts.
-  JiraJson snapshot(JiraJson issue) {
+  /// What the sync compares on the Jira side of [issue], an item of
+  /// [kind]: summary, status, assignee, issue type, the last sprint, the
+  /// hashes of the texts and, for a ticket, the epic link.
+  JiraJson snapshot(JiraJson issue, ItemKind kind) {
     final f = issue['fields'] as JiraJson;
-    final field = config.sprintField;
-    final raw = field == null ? null : f[field] as List<dynamic>?;
-    final sprints = (raw ?? const <dynamic>[]).map((s) {
-      if (s is Map) return {'id': s['id'], 'name': s['name']};
-      final text = '$s';
-      return {
-        'id': int.tryParse(RegExp(r'id=(\d+)').firstMatch(text)?[1] ?? ''),
-        'name': RegExp(r'name=([^,\]]*)').firstMatch(text)?[1],
-      };
-    }).toList();
+    final sprints = sprintsOf(issue);
     final assignee = f['assignee'] as JiraJson?;
     final ac = config.acceptanceCriteriaField;
+    final epicLink = config.epicLinkField;
     return {
       'summary': f['summary'] ?? '',
       'status': (f['status'] as JiraJson?)?['name'] ?? '',
       'assignee': assignee?['name'] ?? assignee?['accountId'],
-      'sprint': sprints.isEmpty ? null : sprints.last,
+      'type': (f['issuetype'] as JiraJson?)?['name'],
+      'sprint': sprints.isEmpty
+          ? null
+          : {'id': sprints.last['id'], 'name': sprints.last['name']},
       'description': hash(f['description'] ?? ''),
       'acceptanceCriteria': ac == null ? null : hash(f[ac] ?? ''),
+      if (kind == ItemKind.ticket && epicLink != null) 'epicLink': f[epicLink],
     };
+  }
+
+  /// The sprints of [issue] with id, name and state; Jira Data Center
+  /// sends each as a string, newer servers as an object.
+  List<JiraJson> sprintsOf(JiraJson issue) {
+    final field = config.sprintField;
+    final f = issue['fields'] as JiraJson;
+    final raw = field == null ? null : f[field] as List<dynamic>?;
+    return [
+      for (final s in raw ?? const <dynamic>[])
+        if (s is Map)
+          {'id': s['id'], 'name': s['name'], 'state': s['state']}
+        else
+          {
+            'id': int.tryParse(RegExp(r'id=(\d+)').firstMatch('$s')?[1] ?? ''),
+            'name': RegExp(r'name=([^,\]]*)').firstMatch('$s')?[1],
+            'state': RegExp(r'state=([^,\]]*)').firstMatch('$s')?[1],
+          },
+    ];
   }
 
   /// The hash of a [snapshot]: a sprint counts by its id, so a renamed or
@@ -266,12 +349,12 @@ class JiraSync {
   String snapshotHash(JiraJson snapshot) =>
       hash({...snapshot, 'sprint': _sprintId(snapshot)});
 
-  /// The issue fields [story] fills.
-  JiraJson issueFields(Story story) {
-    String? link(String target) => repo.link(story.file, target);
+  /// The issue fields [item] fills.
+  JiraJson issueFields(PlanItem item) {
+    String? link(String target) => repo.link(item.file, target);
     final description = <String>[
-      for (final name in config.descriptionSections)
-        if (story.sections[name] case final md? when md.isNotEmpty) ...[
+      for (final name in config.descriptionSections(item.kind))
+        if (item.sections[name] case final md? when md.isNotEmpty) ...[
           'h2. $name',
           '',
           markup.toWiki(md, link),
@@ -280,14 +363,14 @@ class JiraSync {
       '----',
       config.footer.replaceFirst(
         '{link}',
-        '[${story.basename}|${repo.link(story.file)}]',
+        '[${item.basename}|${repo.link(item.file)}]',
       ),
     ].join('\n');
     final fields = <String, dynamic>{
-      'summary': story.title,
+      'summary': item.title,
       'description': description,
     };
-    final ac = story.sections[config.acceptanceCriteriaSection];
+    final ac = item.sections[config.acceptanceCriteriaSection];
     final acField = config.acceptanceCriteriaField;
     if (acField != null) {
       fields[acField] = markup.toWiki(ac ?? '', link);
@@ -297,7 +380,7 @@ class JiraSync {
           '${markup.toWiki(ac, link)}\n\n$description';
     }
     // No lead clears the assignee; a lead without a Jira name leaves it
-    final lead = _lead(story);
+    final lead = _lead(item);
     final jiraName = lead == null ? null : repo.people[lead];
     if (jiraName != null) {
       fields['assignee'] = {'name': jiraName};
@@ -306,11 +389,19 @@ class JiraSync {
     }
     final estimateField = config.estimateField;
     if (estimateField != null) {
-      final raw = story.status[config.estimateRow] ?? '';
+      final raw = item.status[config.estimateRow] ?? '';
       final n = double.tryParse(
         RegExp(r'^\s*[\d.]+').firstMatch(raw.replaceFirst(',', '.'))?[0] ?? '',
       );
       if (n != null) fields[estimateField] = n;
+    }
+    final epicName = config.epicNameField;
+    final epicLink = config.epicLinkField;
+    if (item.kind == ItemKind.epic && epicName != null) {
+      fields[epicName] = item.title;
+    }
+    if (item.kind == ItemKind.ticket && epicLink != null) {
+      fields[epicLink] = _epicKey(item);
     }
     return fields;
   }
@@ -335,9 +426,9 @@ class JiraSync {
   // ######################
 
   // ...........................................................................
-  JiraState _state(Story story, JiraJson? property, JiraJson snap) {
+  JiraState _state(PlanItem item, JiraJson? property, JiraJson snap) {
     if (property == null) return JiraState.notLinkedYet;
-    final repoChanged = property['repoHash'] != hash(story.text);
+    final repoChanged = property['repoHash'] != hash(item.text);
     final jiraChanged = property['jiraHash'] != snapshotHash(snap);
     if (repoChanged && jiraChanged) return JiraState.conflict;
     if (repoChanged) return JiraState.changedInRepo;
@@ -347,6 +438,13 @@ class JiraSync {
 
   // ...........................................................................
   bool _mayPush(JiraEntry e, bool isResolved) {
+    if (e.wrongType != null) {
+      ggLog(
+        '✗ ${e.describe()} — move the issue to the type ${e.expectedType} '
+        'in Jira first',
+      );
+      return false;
+    }
     const needsResolve = {
       JiraState.conflict,
       JiraState.changedInJira,
@@ -370,25 +468,26 @@ class JiraSync {
   }
 
   // ...........................................................................
-  Future<void> _send(JiraEntry e, {required bool create}) async {
-    var story = e.story!;
-    var key = story.key;
+  /// Sends [e]; returns its key and the item as sent.
+  Future<(String, PlanItem)> _send(JiraEntry e, {required bool create}) async {
+    // An earlier create of this push may have rewritten its links
+    var item = repo.readItem(e.item!.file);
+    var key = item.key;
     if (create) {
+      final epicName = config.epicNameField;
       final fields = <String, dynamic>{
         'project': {'key': config.project},
-        'issuetype': {'name': config.issueType},
-        'summary': story.title,
+        'issuetype': {'name': config.issueType(item.kind)},
+        'summary': item.title,
         'labels': [config.label],
-        if (config.sprint != null && config.sprintField != null)
-          config.sprintField!: config.sprint,
+        if (item.kind == ItemKind.epic && epicName != null)
+          epicName: item.title,
       };
       final created =
           await jira.call('POST', '/issue', {'fields': fields}) as JiraJson;
       key = created['key'] as String;
-      story = repo.readStory(_renumber(story, key));
+      item = repo.readItem(_renumber(item, key));
     } else {
-      // An earlier create of this push may have rewritten its links
-      story = repo.readStory(story.file);
       final labels = (e.issue!['fields'] as JiraJson)['labels'] as List?;
       if (labels != null && !labels.contains(config.label)) {
         await jira.call('PUT', '/issue/$key', {
@@ -400,61 +499,114 @@ class JiraSync {
         });
       }
     }
-    final note = await _sendStory(story, key!);
-    ggLog('✓ ${create ? 'created' : 'updated'} $key ${story.basename}$note');
+    final notes = await _sendItem(item, key!);
+    ggLog(
+      '✓ ${create ? 'created' : 'updated'} $key ${item.kind.name} '
+      '${item.basename}${_notes(notes)}',
+    );
+    return (key, item);
   }
 
+  String _notes(List<String> notes) =>
+      notes.isEmpty ? '' : ' (${notes.join('; ')})';
+
   // ...........................................................................
-  Future<String> _sendStory(Story story, String key) async {
-    await jira.call('PUT', '/issue/$key', {'fields': issueFields(story)});
-    final target = _targetStatus(story);
+  /// Sends the fields, sprint, status and link of [item]; returns notes.
+  Future<List<String>> _sendItem(PlanItem item, String key) async {
+    final fields = issueFields(item);
+    await jira.call('PUT', '/issue/$key', {'fields': fields});
+    final notes = <String>[
+      if (config.epicLinkField case final f?
+          when item.epicFile != null && fields[f] == null)
+        'no Jira key for the epic ${item.epicFile}, so no epic link',
+      if (await _putSprint(item, key)) 'sprint ${config.sprint} set',
+    ];
+    final target = _targetStatus(item);
     final [moved, _] = await Future.wait<Object?>([
       target == null ? Future.value(true) : jira.transitionTo(key, target),
       jira.call('POST', '/issue/$key/remotelink', {
         'globalId': 'pm-repo:${config.label}:$key',
         'object': {
-          'url': repo.link(story.file),
-          'title': '${config.label}: ${story.basename}',
+          'url': repo.link(item.file),
+          'title': '${config.label}: ${item.basename}',
         },
       }),
     ]);
-    final note = moved == true
-        ? ''
-        : ' (Jira offers no way to "${target!.last}"; move it in Jira, or '
-              'give its path in "statuses" of jira.jsonc)';
-    final snap = snapshot((await jira.issue(key))!);
+    if (moved != true) {
+      notes.add(
+        'Jira offers no way to "${target!.last}"; move it in Jira, or give '
+        'its path in "statuses" of jira.jsonc',
+      );
+    }
+    final snap = snapshot((await jira.issue(key))!, item.kind);
     await jira.setProperty(key, {
       'repo': config.repoUrl,
-      'path': story.file,
-      'repoHash': hash(story.text),
+      'path': item.file,
+      'repoHash': hash(item.text),
       'jiraHash': snapshotHash(snap),
       'jira': snap,
       'syncedAt': DateTime.now().toUtc().toIso8601String(),
     });
-    return note;
+    return notes;
   }
 
   // ...........................................................................
-  /// Gives a new story the number Jira gave it: file name, title line,
-  /// field Jira and every link to it, in every language.
-  String _renumber(Story story, String key) {
-    final slug = story.basename.replaceFirst(RegExp(r'^[^-]+-'), '');
-    final newBase = '${key.toLowerCase()}-$slug';
+  /// Puts the ticket [item] into the sprint of jira.jsonc when it is in no
+  /// active or future sprint; `true` when it did. Creates no sprint.
+  Future<bool> _putSprint(PlanItem item, String key) async {
+    final field = config.sprintField;
+    final sprint = config.sprint;
+    if (item.kind != ItemKind.ticket || field == null || sprint == null) {
+      return false;
+    }
+    final open = sprintsOf((await jira.issue(key))!).any(
+      (s) => const ['ACTIVE', 'FUTURE'].contains('${s['state']}'.toUpperCase()),
+    );
+    if (open) return false;
+    await jira.call('PUT', '/issue/$key', {
+      'fields': {field: sprint},
+    });
+    return true;
+  }
+
+  // ...........................................................................
+  /// The Jira key of the epic the ticket [item] contributes to; `null`
+  /// when it names none or the epic has no key yet.
+  String? _epicKey(PlanItem item) {
+    final name = item.epicFile;
+    if (name == null) return null;
+    final file = '${repo.dir(ItemKind.epic)}/$name';
+    return repo.exists(file) ? repo.readItem(file).key : null;
+  }
+
+  // ...........................................................................
+  /// Gives a new item the key Jira gave it: file name, title line, row
+  /// Jira and every link to it, in every language.
+  String _renumber(PlanItem item, String key) {
+    final newBase = item.basenameFor(key);
     final browse = '${config.baseUrl}/browse/$key';
-    for (final file in repo.copies(story.basename)) {
+    for (final file in repo.copies(item)) {
       var text = repo
           .read(file)
           .replaceFirst(RegExp(r'^# [^:]+: '), '# $key: ');
-      text = setStatusField(text, config.jiraRow, '[$key]($browse)') ?? text;
+      text =
+          putStatusField(
+            text,
+            config.jiraRow,
+            '[$key]($browse)',
+            section: config.statusSection,
+            before: config.statusRow,
+          ) ??
+          text;
       repo
         ..write(file, text)
         ..rename(file, newBase);
     }
-    final num = RegExp.escape(story.number);
-    final old = RegExp.escape(story.basename);
+    final num = RegExp.escape(item.number);
+    final old = RegExp.escape(item.basename);
     for (final file in repo.markdownFiles()) {
       final text = repo.read(file);
-      if (!text.contains(story.basename)) continue;
+      if (!text.contains(item.basename)) continue;
       final next = text
           .replaceAllMapped(
             RegExp('\\[$num\\]\\(([^)]*)$old'),
@@ -467,15 +619,15 @@ class JiraSync {
             ),
             (m) => '|${m[1]}$key${m[2]}| ${m[3]}',
           )
-          .replaceAll(story.basename, newBase);
+          .replaceAll(item.basename, newBase);
       repo.write(file, next);
     }
-    return '${repo.storiesDir()}/$newBase';
+    return '${repo.dir(item.kind)}/$newBase';
   }
 
   // ...........................................................................
-  String? _lead(Story story) {
-    final v = (story.status[config.leadRow] ?? '')
+  String? _lead(PlanItem item) {
+    final v = (item.status[config.leadRow] ?? '')
         .replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]*\)'), (m) => m[1]!)
         .trim();
     final none = RegExp(r'^(offen|open|n\. ?n\.|-)$', caseSensitive: false);
@@ -483,33 +635,38 @@ class JiraSync {
   }
 
   // ...........................................................................
-  /// The Jira statuses to walk to for the status of [story].
-  List<String>? _targetStatus(Story story) {
-    final value = story.status[config.statusRow];
+  /// The Jira statuses to walk to for the status of [item].
+  List<String>? _targetStatus(PlanItem item) {
+    final value = item.status[config.statusRow];
     return value == null ? null : config.statuses[value];
   }
 
   // ...........................................................................
-  /// Compares [story] with its issue; [byKey] holds the issues already
-  /// read, and loses the one of [story].
-  Future<JiraEntry> _entry(Story story, Map<Object?, JiraJson> byKey) async {
-    final key = story.key;
-    if (key == null) return JiraEntry(state: JiraState.newInRepo, story: story);
+  /// Compares [item] with its issue; [byKey] holds the issues already
+  /// read, and loses the one of [item].
+  Future<JiraEntry> _entry(PlanItem item, Map<Object?, JiraJson> byKey) async {
+    final key = item.key;
+    final kind = item.kind;
+    if (key == null) {
+      return JiraEntry(state: JiraState.newInRepo, kind: kind, item: item);
+    }
     final known = byKey.remove(key);
     final [issue, property] = await Future.wait([
       known == null ? jira.issue(key) : Future.value(known),
       jira.property(key),
     ]);
     if (issue == null) {
-      return JiraEntry(state: JiraState.missingInJira, story: story);
+      return JiraEntry(state: JiraState.missingInJira, kind: kind, item: item);
     }
-    final snap = snapshot(issue);
+    final snap = snapshot(issue, kind);
     return JiraEntry(
-      state: _state(story, property, snap),
-      story: story,
+      state: _state(item, property, snap),
+      kind: kind,
+      item: item,
       issue: issue,
       property: property,
       snapshot: snap,
+      expectedType: config.issueType(kind),
     );
   }
 
@@ -518,7 +675,7 @@ class JiraSync {
     final before = e.previous;
     final now = e.snapshot!;
     return [
-      for (final k in ['summary', 'status', 'assignee'])
+      for (final k in ['summary', 'status', 'assignee', 'type', 'epicLink'])
         if (before[k] != now[k]) k,
       if (_sprintId(before) != _sprintId(now)) 'sprint',
       if (before['description'] != now['description']) 'description',
@@ -539,7 +696,8 @@ class JiraSync {
     final s = e.snapshot!;
     ggLog('  summary: ${f['summary']}');
     ggLog(
-      '  status: ${s['status']}, assignee: ${s['assignee'] ?? '—'}, '
+      '  type: ${s['type'] ?? '—'}, '
+      'status: ${s['status']}, assignee: ${s['assignee'] ?? '—'}, '
       'sprint: ${_sprintName(s['sprint']) ?? '—'}',
     );
     _printIssueText(e, const ['description', 'acceptanceCriteria']);
@@ -549,9 +707,8 @@ class JiraSync {
   void _printChanges(JiraEntry e, List<String> changes) {
     final before = e.previous;
     for (final c in changes) {
-      if (!const ['summary', 'status', 'assignee', 'sprint'].contains(c)) {
-        continue;
-      }
+      const shown = ['summary', 'status', 'assignee', 'type', 'epicLink'];
+      if (!shown.contains(c) && c != 'sprint') continue;
       final was = c == 'sprint' ? _sprintName(before[c]) : before[c];
       final now = c == 'sprint' ? _sprintName(e.snapshot![c]) : e.snapshot![c];
       ggLog('  $c: ${was ?? '—'} → ${now ?? '—'}');
@@ -582,7 +739,7 @@ class JiraSync {
     final taken = [if (sprint != null) 'sprint', if (lead != null) 'lead'];
     if (taken.isEmpty) return;
     var written = 0;
-    for (final file in repo.copies(e.story!.basename)) {
+    for (final file in repo.copies(e.item!)) {
       final before = repo.read(file);
       var text = before;
       void set(String field, String value) {
@@ -595,7 +752,7 @@ class JiraSync {
       }
 
       if (sprint != null) {
-        // Keep what follows the sprint, e.g. ", primary story"
+        // Keep what follows the sprint, e.g. ", primary epic"
         final old = statusTable(text)[config.sprintRow] ?? '';
         final comma = old.indexOf(',');
         set(

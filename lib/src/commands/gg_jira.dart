@@ -24,7 +24,8 @@ String jiraCommand(Command<void> command) =>
     [?command.runner?.executableName, 'jira'].join(' ');
 
 // #############################################################################
-/// `jira`: syncs the user stories of a project management repo with Jira.
+/// `jira`: syncs the epics and tickets of a project management repo with
+/// Jira.
 class GgJira extends Command<void> {
   /// Constructor
   ///
@@ -48,7 +49,7 @@ class GgJira extends Command<void> {
 
   @override
   String get description =>
-      'Syncs the user stories of a project management repo with Jira.';
+      'Syncs the epics and tickets of a project management repo with Jira.';
 
   /// Where the output goes.
   final GgLog ggLog;
@@ -121,12 +122,12 @@ abstract class JiraSyncCommand extends JiraCommand {
   /// Runs the command; `false` makes the exit code 1.
   Future<bool> exec(JiraSync sync);
 
-  /// Whether the command takes story files as arguments.
+  /// Whether the command takes epic and ticket files as arguments.
   bool get acceptsFiles => false;
 }
 
 // #############################################################################
-/// `jira status`: where each story stands.
+/// `jira status`: where each epic and ticket stands.
 class JiraStatusCommand extends JiraSyncCommand {
   /// Constructor
   JiraStatusCommand({required super.ggLog, required super.environment});
@@ -164,7 +165,7 @@ class JiraPullCommand extends JiraSyncCommand {
 
   @override
   String get description =>
-      'Shows what changed in Jira and the stories that exist only there.';
+      'Shows what changed in Jira and the issues that exist only there.';
 
   @override
   Future<bool> exec(JiraSync sync) async {
@@ -174,16 +175,22 @@ class JiraPullCommand extends JiraSyncCommand {
 }
 
 // #############################################################################
-/// `jira push [files]`: creates and updates the stories in Jira.
+/// `jira push [files]`: creates and updates epics and tickets in Jira.
+/// Without files and without `--all` it sends nothing and exits with 1.
 class JiraPushCommand extends JiraSyncCommand {
   /// Constructor
   JiraPushCommand({required super.ggLog, required super.environment}) {
     argParser
       ..addFlag('write', negatable: false, help: 'Send it to Jira.')
+      ..addFlag(
+        'all',
+        negatable: false,
+        help: 'Every epic and ticket that is new or changed in the repo.',
+      )
       ..addMultiOption(
         'resolved',
         splitCommas: false,
-        help: 'A story whose Jira changes were worked into the file.',
+        help: 'An epic or ticket whose Jira changes were worked into the file.',
       );
   }
 
@@ -192,20 +199,21 @@ class JiraPushCommand extends JiraSyncCommand {
   String get name => 'push';
 
   @override
-  String get invocation => '${jiraCommand(this)} push [files]';
+  String get invocation => '${jiraCommand(this)} push [files] [--all]';
 
   @override
   bool get acceptsFiles => true;
 
   @override
   String get description =>
-      'Creates and updates the stories in Jira; without files every story '
-      'that is new or changed in the repo.';
+      'Creates and updates the named epics and tickets in Jira; with --all '
+      'every one that is new or changed in the repo, epics first.';
 
   @override
   Future<bool> exec(JiraSync sync) => sync.push(
     files: argResults!.rest,
     resolved: argResults!['resolved'] as List<String>,
+    all: argResults!['all'] as bool,
     write: argResults!['write'] as bool,
   );
 }

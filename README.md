@@ -13,15 +13,15 @@ English | [Deutsch](README.de.md)
 [![CI](https://github.com/ggsuite/gg_jira/actions/workflows/quick_check.yaml/badge.svg)](https://github.com/ggsuite/gg_jira/actions/workflows/quick_check.yaml)
 [![pub package](https://img.shields.io/pub/v/gg_jira.svg)](https://pub.dev/packages/gg_jira)
 
-Syncs the user stories of a project management repo with Jira in both
+Syncs the epics and tickets of a project management repo with Jira in both
 directions: status, pull and push over the Jira REST API.
 
 ## Motivation
 
-The stories of a project are planned in the repo, but the stakeholders read
-them and plan the sprints in Jira. `gg_jira` keeps both sides in step: the
-repo stays the source of truth, nothing changed in Jira is lost, and a new
-story reaches Jira only when someone sends it.
+The epics and tickets of a project are planned in the repo, but the
+stakeholders read them and plan the sprints in Jira. `gg_jira` keeps both
+sides in step: the repo stays the source of truth, nothing changed in Jira
+is lost, and nothing reaches Jira unless someone sends it.
 
 ## Installation
 
@@ -34,15 +34,74 @@ dart pub add gg_jira
 `GgJira` is a command with four subcommands. Run in the repo:
 
 ```bash
-jira status                  # what is new, changed or in conflict
-jira pull [--write]          # what changed in Jira; --write takes over sprint and lead
-jira push [files] [--write]  # create and update the stories; --resolved <file>
-jira token                   # how to create and set the Jira token
+jira status                        # what is new, changed or in conflict
+jira pull [--write]                # what changed in Jira; --write takes over sprint and lead
+jira push [files] [--all] [--write] # create and update epics and tickets; --resolved <file>
+jira token                         # how to create and set the Jira token
 ```
+
+The items are the files of `pm/<lang>/<yyyy>-Q<n>/epics` and
+`pm/<lang>/<yyyy>-Q<n>/tickets` of the newest quarter, without `000-*`.
+Their first line is `# <number>: <title>`.
+
+`push` sends only what it is told: the named files, epics or tickets, or
+with `--all` every one that is new or changed in the repo, epics first.
+Without files and without `--all` it sends nothing and exits with 1.
+Without `--write` it only shows what it would send.
+
+- A new item gets its Jira key: file name, title line, row `Jira` — added
+  above the row `Status` when missing — and every link in the current
+  quarter and the READMEs. `004-x.md` becomes `abc-12-x.md`,
+  `2026-12-05-004-x.md` becomes `2026-12-05-abc-12-x.md`
+- The key of an item is its row `Jira`, else the number of its title line
+  or its file name when it is a key of the project
+- A ticket links its epic: the first link to `epics/<file>.md` in its
+  section "Contributes to"
+- A ticket that is in no active or future sprint goes into `sprint` of
+  `jira.jsonc`, on every push; epics never get a sprint, and no sprint is
+  ever created
+- A finished item (status in `done`) without Jira key is never synced
+- An issue whose type does not fit the kind is refused; move it to the
+  right type in Jira first
 
 The settings are in `jira.jsonc` at the root of the repo, the personal
 access token in the environment variable `JIRA_TOKEN`. Without a token,
 or with one Jira rejects, every command prints the token guide.
+
+```jsonc
+{
+  "baseUrl": "https://jira.example.com",
+  "project": "ABC",
+  "label": "my_pm",
+  "repoUrl": "https://github.com/example/my_pm",
+  "sprint": 4711, // the sprint of tickets in no active or future sprint
+  "issueTypes": { "epic": "Epic", "ticket": "Story" }, // the defaults
+  "done": ["done", "Done"], // the default
+  "fields": {
+    "acceptanceCriteria": "customfield_100",
+    "sprint": "customfield_200",
+    "estimate": "customfield_300",
+    "epicName": "customfield_400", // "Epic Name", set to the title
+    "epicLink": "customfield_500", // "Epic Link" of a ticket
+  },
+  "sections": {
+    "status": "Status",
+    "acceptanceCriteria": "Acceptance criteria",
+    "contributesTo": "Contributes to",
+    "epic": ["Epic", "Not yet", "Tickets", "Contributes to", "Questions"],
+    "ticket": [
+      "Task",
+      "Not yet",
+      "Work steps",
+      "Affected repos",
+      "Contributes to",
+      "Questions",
+    ],
+  },
+}
+```
+
+`issueType` and `sections.description` of 0.1 are refused with a hint.
 
 The converters work on their own:
 
@@ -50,7 +109,7 @@ The converters work on their own:
 import 'package:gg_jira/gg_jira.dart';
 
 Future<void> main() async {
-  // The Markdown of a story as it goes to Jira
+  // The Markdown of an epic as it goes to Jira
   const md =
       '- [x] The list shows the first **10** runners\n'
       '- [ ] Export as `PDF`';
@@ -68,12 +127,12 @@ It prints:
 ## Limitations
 
 - Jira Data Center and Server only; Jira Cloud needs another kind of token
-- Only the stories of the current quarter are synced
-- Creates no sprints and no epics; sets the sprint of a new story only
+- Only the epics and tickets of the current quarter are synced
+- Creates no sprints; moves a ticket only into the sprint of `jira.jsonc`
 
 ## How it works
 
-- A story is one issue that carries the label of the repo
+- An epic or ticket is one issue that carries the label of the repo
 - After each push the issue property `pmRepo` keeps a hash of the file and
   of the Jira side; `status` compares both to tell what changed where
 - Every request goes through `package:http`, with one connection per

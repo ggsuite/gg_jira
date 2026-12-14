@@ -1,6 +1,17 @@
 # 003: Baue die Liste
 
+## Aufgabe
+
+Baue die Ergebnisliste.
+
+## Status
+
+|    Feld | Wert    |
+| ------: | ------- |
+| Status: | Entwurf |
+|   Lead: | Anna    |
+
 ## Zahlt ein auf
 
-- Stories
-  - [001](../stories/001-anna-can-see-results.md): Anna kann Ergebnisse sehen
+- Epics
+  - [001](../epics/001-anna-can-see-results.md): Anna kann Ergebnisse sehen

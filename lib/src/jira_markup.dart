@@ -4,11 +4,11 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
-/// Turns a link target of a story into a URL; `null` drops the link.
+/// Turns a link target of an item into a URL; `null` drops the link.
 typedef JiraLink = String? Function(String target);
 
 // #############################################################################
-/// Converts the Markdown of a story into Jira wiki markup, and Jira text
+/// Converts the Markdown of an item into Jira wiki markup, and Jira text
 /// back into a Markdown draft.
 class JiraMarkup {
   /// Constructor
