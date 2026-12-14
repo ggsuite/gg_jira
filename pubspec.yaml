@@ -1,6 +1,6 @@
 name: gg_jira
 description: "Syncs the epics and tickets of a project management repo with Jira in both directions: status, pull and push over the Jira REST API."
-version: 0.2.0
+version: 0.2.1
 repository: https://github.com/ggsuite/gg_jira.git
 
 environment:
