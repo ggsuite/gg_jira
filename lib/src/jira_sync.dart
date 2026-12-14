@@ -237,7 +237,10 @@ class JiraSync {
       }
       final create = e.state == JiraState.newInRepo;
       if (!write) {
-        ggLog('→ ${create ? 'create' : 'update'} ${e.describe()}');
+        ggLog(
+          '→ ${create ? 'create' : 'update'} ${e.describe()}'
+          '${_sprintChange(e)}',
+        );
         continue;
       }
       sent.add(await _send(e, create: create));
@@ -507,6 +510,19 @@ class JiraSync {
     return (key, item);
   }
 
+  /// ` (sprint A → B)` when the ticket of [e] names another sprint than
+  /// its issue is in, else empty.
+  String _sprintChange(JiraEntry e) {
+    final name = e.kind == ItemKind.ticket ? _repoSprint(e.item!) : null;
+    final now = _sprintName(e.snapshot?['sprint']);
+    if (name == null ||
+        name.replaceFirst(_sprintPrefix, '').toLowerCase() ==
+            now?.toLowerCase()) {
+      return '';
+    }
+    return ' (sprint ${now ?? '—'} → $name)';
+  }
+
   String _notes(List<String> notes) =>
       notes.isEmpty ? '' : ' (${notes.join('; ')})';
 
@@ -519,7 +535,7 @@ class JiraSync {
       if (config.epicLinkField case final f?
           when item.epicFile != null && fields[f] == null)
         'no Jira key for the epic ${item.epicFile}, so no epic link',
-      if (await _putSprint(item, key)) 'sprint ${config.sprint} set',
+      ...await _putSprint(item, key),
     ];
     final target = _targetStatus(item);
     final [moved, _] = await Future.wait<Object?>([
@@ -557,23 +573,69 @@ class JiraSync {
   }
 
   // ...........................................................................
-  /// Puts the ticket [item] into the sprint of jira.jsonc when it is in no
-  /// active or future sprint; `true` when it did. Creates no sprint.
-  Future<bool> _putSprint(PlanItem item, String key) async {
+  /// Puts the ticket [item] into the sprint its row Sprint names when that
+  /// sprint is active or future on the board of jira.jsonc; else, when the
+  /// issue is in no active or future sprint, into the sprint of
+  /// jira.jsonc. Creates no sprint. Returns notes.
+  Future<List<String>> _putSprint(PlanItem item, String key) async {
     final field = config.sprintField;
-    final sprint = config.sprint;
-    if (item.kind != ItemKind.ticket || field == null || sprint == null) {
-      return false;
-    }
-    final open = sprintsOf((await jira.issue(key))!).any(
-      (s) => const ['ACTIVE', 'FUTURE'].contains('${s['state']}'.toUpperCase()),
-    );
-    if (open) return false;
-    await jira.call('PUT', '/issue/$key', {
+    if (item.kind != ItemKind.ticket || field == null) return const [];
+    Future<void> put(Object? sprint) => jira.call('PUT', '/issue/$key', {
       'fields': {field: sprint},
     });
-    return true;
+    final open = sprintsOf((await jira.issue(key))!).where(_isOpen).toList();
+    final notes = <String>[];
+    final name = _repoSprint(item);
+    final board = config.board;
+    if (name != null && board == null) {
+      notes.add('set "board" in jira.jsonc to plan by sprint name');
+    } else if (name != null) {
+      final found = _findSprint(
+        await (_boardSprints ??= jira.sprints(board!)),
+        name,
+      );
+      if (found == null) {
+        notes.add(
+          'sprint "$name" does not exist in Jira; no sprint is created',
+        );
+      } else if (!_isOpen(found)) {
+        notes.add('sprint "$name" is not open in Jira');
+      } else {
+        if (open.any((s) => s['id'] == found['id'])) return const [];
+        await put(found['id']);
+        return ['sprint $name set'];
+      }
+    }
+    final sprint = config.sprint;
+    if (open.isNotEmpty || sprint == null) return notes;
+    await put(sprint);
+    return [...notes, 'sprint $sprint set'];
   }
+
+  /// The sprints of the board, read once per sync.
+  Future<List<JiraJson>>? _boardSprints;
+
+  bool _isOpen(JiraJson sprint) =>
+      const ['ACTIVE', 'FUTURE'].contains('${sprint['state']}'.toUpperCase());
+
+  /// The sprint of [sprints] called [name], exact before any case; a
+  /// leading "Sprint" counts on neither side. An open one comes first.
+  JiraJson? _findSprint(List<JiraJson> sprints, String name) {
+    String bare(Object? n) => '$n'.replaceFirst(_sprintPrefix, '');
+    final wanted = bare(name);
+    var matches = sprints.where((s) => bare(s['name']) == wanted).toList();
+    if (matches.isEmpty) {
+      matches = sprints
+          .where((s) => bare(s['name']).toLowerCase() == wanted.toLowerCase())
+          .toList();
+    }
+    return matches.where(_isOpen).firstOrNull ?? matches.firstOrNull;
+  }
+
+  /// The sprint the row Sprint of [item] names, before the first comma;
+  /// `null` when it names none.
+  String? _repoSprint(PlanItem item) =>
+      _cell(item.status[config.sprintRow], beforeComma: true);
 
   // ...........................................................................
   /// The Jira key of the epic the ticket [item] contributes to; `null`
@@ -632,10 +694,18 @@ class JiraSync {
   }
 
   // ...........................................................................
-  String? _lead(PlanItem item) {
-    final v = (item.status[config.leadRow] ?? '')
-        .replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]*\)'), (m) => m[1]!)
-        .trim();
+  String? _lead(PlanItem item) => _cell(item.status[config.leadRow]);
+
+  /// The text of the status cell [raw] without links, with [beforeComma]
+  /// only what comes before the first comma; `null` for an empty cell or
+  /// a placeholder such as "offen".
+  String? _cell(String? raw, {bool beforeComma = false}) {
+    var v = (raw ?? '').replaceAllMapped(
+      RegExp(r'\[([^\]]+)\]\([^)]*\)'),
+      (m) => m[1]!,
+    );
+    if (beforeComma) v = v.split(',').first;
+    v = v.trim();
     final none = RegExp(r'^(offen|open|n\. ?n\.|-)$', caseSensitive: false);
     return v.isEmpty || none.hasMatch(v) ? null : v;
   }
@@ -693,8 +763,10 @@ class JiraSync {
 
   Object? _sprintId(JiraJson snapshot) => (snapshot['sprint'] as Map?)?['id'];
 
-  String? _sprintName(Object? sprint) => ((sprint as Map?)?['name'] as String?)
-      ?.replaceFirst(RegExp(r'^Sprint\s+', caseSensitive: false), '');
+  String? _sprintName(Object? sprint) =>
+      ((sprint as Map?)?['name'] as String?)?.replaceFirst(_sprintPrefix, '');
+
+  static final _sprintPrefix = RegExp(r'^Sprint\s+', caseSensitive: false);
 
   // ...........................................................................
   void _printNewIssue(JiraEntry e) {

@@ -193,6 +193,49 @@ void main() {
       expect(t.requests.last, endsWith('/properties/pmRepo {"b":2}'));
     });
 
+    test('reads the sprints of a board page by page', () async {
+      final t = _Transport([
+        _json({
+          'isLast': false,
+          'values': [
+            {'id': 1, 'name': 'A', 'state': 'closed', 'goal': ''},
+            {'id': 2, 'name': 'B', 'state': 'active'},
+          ],
+        }),
+        _json({
+          'isLast': true,
+          'values': [
+            {'id': 3, 'name': 'C', 'state': 'future'},
+          ],
+        }),
+      ]);
+      expect(await _client(t).sprints(313), [
+        {'id': 1, 'name': 'A', 'state': 'closed'},
+        {'id': 2, 'name': 'B', 'state': 'active'},
+        {'id': 3, 'name': 'C', 'state': 'future'},
+      ]);
+      const board = 'https://jira.example.com/rest/agile/1.0/board/313';
+      const url = 'GET $board/sprint?state=active,future,closed';
+      expect(t.requests, [
+        '$url&startAt=0&maxResults=50',
+        '$url&startAt=2&maxResults=50',
+      ]);
+
+      // An empty page ends the listing, too
+      final t2 = _Transport([
+        _json({'isLast': false, 'values': <Object>[]}),
+      ]);
+      expect(await _client(t2).sprints(313), isEmpty);
+    });
+
+    test('names a board Jira does not know', () async {
+      final t = _Transport([_answer(404, '')]);
+      await expectLater(
+        _client(t).sprints(7),
+        _fails('Jira knows no agile board 7. Check "board" in jira.jsonc.'),
+      );
+    });
+
     group('transitionTo', () {
       http.Response status(String name) => _json({
         'fields': {

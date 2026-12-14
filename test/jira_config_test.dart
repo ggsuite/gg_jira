@@ -24,6 +24,7 @@ void main() {
       final c = JiraConfig.example(language: 'de');
       expect(c.project, 'ABC');
       expect(c.language, 'de');
+      expect(c.board, 313);
     });
 
     test('fromJson fills the defaults', () {
@@ -34,6 +35,7 @@ void main() {
       expect(c.repoBranch, 'main');
       expect(c.language, isNull);
       expect(c.sprint, isNull);
+      expect(c.board, isNull);
       expect(c.acceptanceCriteriaField, isNull);
       expect(c.epicNameField, isNull);
       expect(c.epicLinkField, isNull);
@@ -70,6 +72,7 @@ void main() {
         'issueTypes': {'epic': 'Big', 'ticket': 'Task'},
         'language': 'en',
         'sprint': 42,
+        'board': 313,
         'repoBranch': 'dev',
         'fields': {
           'estimate': 'customfield_3',
@@ -94,6 +97,7 @@ void main() {
       expect(c.issueType(ItemKind.ticket), 'Task');
       expect(c.language, 'en');
       expect(c.sprint, 42);
+      expect(c.board, 313);
       expect(c.repoBranch, 'dev');
       expect(c.estimateField, 'customfield_3');
       expect(c.epicNameField, 'customfield_4');

@@ -6,6 +6,8 @@
   "language": "de",
   // Tickets in no active or future sprint go into this one
   "sprint": 42,
+  // Tickets that name a sprint of this board go into it
+  "board": 313,
   "issueTypes": { "epic": "Epic", "ticket": "Story" },
   "done": ["done", "Done", "erledigt"],
   "repoUrl": "https://dev.azure.com/sample-org/sample/_git/sample_pm",

@@ -93,6 +93,31 @@ void _touchTicket(String name) {
   file.writeAsStringSync('${file.readAsStringSync()}\nMehr.\n');
 }
 
+/// Sets the row Sprint of the German copy of the ticket [name].
+void _setSprintRow(String name, String value) {
+  final file = File('${repo.path}/$_deT/$name');
+  file.writeAsStringSync(
+    putStatusField(
+      file.readAsStringSync(),
+      'Sprint',
+      value,
+      section: 'Status',
+      before: 'Lead',
+    )!,
+  );
+}
+
+/// How many pages of the sprints of the board were read.
+int _boardReads() => jira.requests
+    .where((r) => r == 'GET /rest/agile/1.0/board/313/sprint')
+    .length;
+
+/// The id of the last sprint of the issue [key].
+String _sprintOf(String key) =>
+    RegExp(r'id=(\d+)')
+        .allMatches(jira.fields(key)['customfield_200'].toString())
+        .last[1]!;
+
 void main() {
   setUp(() async {
     jira = FakeJira();
@@ -463,6 +488,188 @@ void main() {
       test('is the one of jira.jsonc when there is none', () async {
         jira.fields('ABC-11')['customfield_200'] = null;
         expect(await push(), contains('(sprint 42 set)'));
+      });
+    });
+
+    test('a new ticket goes into the sprint its file names; the board is '
+        'read once', () async {
+      _setSprintRow(_list, 'ABC-2026-51/52');
+      _setSprintRow(
+        _import,
+        '[ABC-2026-49/50](https://jira.example.com/x), Primärstory',
+      );
+
+      final (_, dry) = await _run(['push', '--all']);
+      expect(dry, contains('$_list (sprint — → ABC-2026-51/52)'));
+      expect(_boardReads(), 0);
+
+      final (code, out) = await _run(['push', '--all', '--write']);
+      expect(code, 0, reason: out);
+      expect(out.split('\n'), [
+        '✓ created ABC-10 epic $_annaNew',
+        '✓ created ABC-11 ticket $_listNew (sprint ABC-2026-51/52 set)',
+        '✓ created ABC-12 ticket $_importNew (sprint ABC-2026-49/50 set)',
+        '✓ updated ABC-10 epic $_annaNew (links changed by this push)',
+      ]);
+      expect(_sprintOf('ABC-11'), '51');
+      expect(_sprintOf('ABC-12'), '50');
+      // The epic names a sprint, too, but gets none
+      expect(jira.fields('ABC-10')['customfield_200'], isNull);
+      // Five sprints, two a page: one pass of three pages for the push
+      expect(_boardReads(), 3);
+      expect(jira.boards[313], hasLength(5));
+
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
+      expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-12')));
+    });
+
+    group('the sprint a ticket names', () {
+      setUp(() async {
+        await _run(['push', '--all', '--write']);
+        expect(_sprintOf('ABC-11'), '42');
+        jira.requests.clear();
+        jira.sprintPuts.clear();
+      });
+
+      Future<String> push({bool resolved = false}) async {
+        final (code, out) = await _run([
+          'push',
+          if (resolved) '--resolved',
+          _listNew,
+          '--write',
+        ]);
+        expect(code, 0, reason: out);
+        return out;
+      }
+
+      test('moves the issue to that future sprint', () async {
+        _setSprintRow(_listNew, 'ABC-2026-51/52');
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'changed in repo\s+ticket\s+ABC-11')));
+        final (_, dry) = await _run(['push', _listNew]);
+        expect(dry, contains('$_listNew (sprint MM → ABC-2026-51/52)'));
+
+        expect(await push(), contains('(sprint ABC-2026-51/52 set)'));
+        expect(_sprintOf('ABC-11'), '51');
+        expect(jira.sprintPuts, ['ABC-11 51']);
+        final (_, status2) = await _run(['status']);
+        expect(status2, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
+      });
+
+      test('moves the issue to the active sprint; what follows a comma '
+          'does not count', () async {
+        _setSprintRow(_listNew, 'ABC-2026-49/50, Primärstory');
+        expect(await push(), contains('(sprint ABC-2026-49/50 set)'));
+        expect(_sprintOf('ABC-11'), '50');
+      });
+
+      test('finds the sprint in any case, with or without "Sprint"', () async {
+        _setSprintRow(_listNew, 'abc-2026-53/54');
+        expect(await push(), contains('(sprint abc-2026-53/54 set)'));
+        expect(_sprintOf('ABC-11'), '52');
+
+        _setSprintRow(_listNew, 'Sprint ABC-2026-51/52');
+        expect(await push(), contains('(sprint Sprint ABC-2026-51/52 set)'));
+        expect(_sprintOf('ABC-11'), '51');
+      });
+
+      test('leaves the issue in the sprint it is in already', () async {
+        _setSprintRow(_listNew, 'MM');
+        final (_, dry) = await _run(['push', _listNew]);
+        expect(dry, isNot(contains('(sprint')));
+        expect(await push(), isNot(contains('sprint')));
+        expect(_sprintOf('ABC-11'), '42');
+        expect(jira.sprintPuts, isEmpty);
+      });
+
+      test('keeps a closed sprint out', () async {
+        _setSprintRow(_listNew, 'ABC-2026-45/46');
+        expect(
+          await push(),
+          contains('(sprint "ABC-2026-45/46" is not open in Jira)'),
+        );
+        expect(_sprintOf('ABC-11'), '42');
+
+        jira.fields('ABC-11')['customfield_200'] = null;
+        expect(
+          await push(resolved: true),
+          contains(
+            '(sprint "ABC-2026-45/46" is not open in Jira; sprint 42 set)',
+          ),
+        );
+        expect(_sprintOf('ABC-11'), '42');
+      });
+
+      test('creates no sprint that does not exist', () async {
+        _setSprintRow(_listNew, 'ABC-2099-01/02');
+        expect(
+          await push(),
+          contains(
+            '(sprint "ABC-2099-01/02" does not exist in Jira; no sprint is '
+            'created)',
+          ),
+        );
+        expect(_sprintOf('ABC-11'), '42');
+        expect(
+          jira.requests.where(
+            (r) => r.startsWith('POST') && r.contains('sprint'),
+          ),
+          isEmpty,
+        );
+        expect(jira.boards[313], hasLength(5));
+        expect(jira.sprintPuts, isEmpty);
+      });
+
+      test('keeps the planned sprint for a placeholder', () async {
+        _setSprintRow(_listNew, 'offen');
+        final (_, dry) = await _run(['push', _listNew]);
+        expect(dry, isNot(contains('(sprint')));
+        expect(await push(), isNot(contains('sprint')));
+        expect(_sprintOf('ABC-11'), '42');
+        expect(_boardReads(), 0);
+
+        jira.fields('ABC-11')['customfield_200'] = null;
+        expect(await push(resolved: true), contains('(sprint 42 set)'));
+      });
+
+      test('needs a board to plan by name', () async {
+        final config = File('${repo.path}/jira.jsonc');
+        config.writeAsStringSync(
+          config.readAsStringSync().replaceFirst('"board": 313,', ''),
+        );
+        _setSprintRow(_listNew, 'ABC-2026-51/52');
+        expect(
+          await push(),
+          contains('(set "board" in jira.jsonc to plan by sprint name)'),
+        );
+        expect(_sprintOf('ABC-11'), '42');
+        expect(_boardReads(), 0);
+      });
+
+      test('a sprint changed in Jira is pulled, then pushed back', () async {
+        _setSprintRow(_listNew, 'MM');
+        await push();
+        jira.setSprint('ABC-11', 51, 'Sprint ABC-2026-51/52');
+
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'changed in Jira\s+ticket\s+ABC-11')));
+        final (code, out) = await _run(['push', _listNew, '--write']);
+        expect(code, 1);
+        expect(out, contains('work in the changes from Jira first'));
+
+        final (_, pull) = await _run(['pull', '--write']);
+        expect(pull, contains('sprint: MM → ABC-2026-51/52'));
+        expect(
+          _read('$_deT/$_listNew'),
+          matches(_field('Sprint', 'ABC-2026-51/52')),
+        );
+        jira.sprintPuts.clear();
+        expect(await push(resolved: true), isNot(contains('sprint')));
+        expect(_sprintOf('ABC-11'), '51');
+        expect(jira.sprintPuts, isEmpty);
+        final (_, status2) = await _run(['status']);
+        expect(status2, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
       });
     });
 
