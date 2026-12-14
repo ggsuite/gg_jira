@@ -59,9 +59,20 @@ Ohne `--write` zeigt es nur, was es schicken würde.
   Projekts ist
 - Ein Ticket verweist auf sein Epic: der erste Link auf `epics/<Datei>.md`
   in seinem Abschnitt „Contributes to"
-- Ein Ticket in keinem aktiven oder künftigen Sprint kommt bei jedem Push
-  in `sprint` aus `jira.jsonc`; Epics bekommen nie einen Sprint, und es
-  wird nie ein Sprint angelegt
+- Ein Ticket kommt in den Sprint, den seine Zeile `Sprint` nennt — den Teil
+  vor dem ersten Komma, z. B. `ABC-2026-49/50` aus `ABC-2026-49/50,
+  Primärstory` —, wenn dieser Sprint auf dem Board `board` aus
+  `jira.jsonc` aktiv oder künftig ist; der Name passt genau oder ohne
+  Rücksicht auf Groß- und Kleinschreibung, mit oder ohne führendes `Sprint`
+- Ein Ticket ohne Sprint, mit einem Platzhalter (`offen`, `open`, `-`,
+  `n. n.`) oder mit einem geschlossenen oder unbekannten Sprint bleibt bei
+  jedem Push in seinem aktiven oder künftigen Sprint, sonst kommt es in
+  `sprint` aus `jira.jsonc`. Ein geschlossener oder unbekannter Sprint wird
+  gemeldet, nie angelegt; ohne `board` meldet der Push, dass ein Sprint
+  genannt, aber nicht gesendet wird
+- Epics bekommen nie einen Sprint, und es wird nie ein Sprint angelegt.
+  Ohne `--write` zeigt der Push ein Ticket, dessen Sprint sich ändert, mit
+  `(sprint A → B)`
 - Ein fertiges Element (Status in `done`) ohne Jira-Schlüssel wird nie
   abgeglichen
 - Ein Issue, dessen Typ nicht zur Art passt, wird abgelehnt; erst in Jira
@@ -99,8 +110,8 @@ Ausgabe:
 
 - Nur Jira Data Center und Server; Jira Cloud braucht eine andere Art Token
 - Nur die Epics und Tickets des aktuellen Quartals werden abgeglichen
-- Legt keine Sprints an; setzt ein Ticket nur in den Sprint aus
-  `jira.jsonc`
+- Legt keine Sprints an; setzt ein Ticket nur in einen aktiven oder
+  künftigen Sprint von `board` oder in den Sprint aus `jira.jsonc`
 
 ## Funktionsweise
 

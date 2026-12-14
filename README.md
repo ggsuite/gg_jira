@@ -57,9 +57,19 @@ Without `--write` it only shows what it would send.
   or its file name when it is a key of the project
 - A ticket links its epic: the first link to `epics/<file>.md` in its
   section "Contributes to"
-- A ticket that is in no active or future sprint goes into `sprint` of
-  `jira.jsonc`, on every push; epics never get a sprint, and no sprint is
-  ever created
+- A ticket goes into the sprint its row `Sprint` names — the part before
+  the first comma, e.g. `ABC-2026-49/50` of `ABC-2026-49/50, primary
+  story` — when that sprint is active or future on the board `board` of
+  `jira.jsonc`; the name matches exactly or in any case, with or without a
+  leading `Sprint`
+- A ticket without a sprint, with a placeholder (`offen`, `open`, `-`,
+  `n. n.`) or with a sprint that is closed or does not exist stays in its
+  active or future sprint, else it goes into `sprint` of `jira.jsonc`, on
+  every push. A closed or unknown sprint is noted, never created; without
+  `board` the push notes that a sprint is named but not sent
+- Epics never get a sprint, and no sprint is ever created. Without
+  `--write` the push shows a ticket whose sprint changes as
+  `(sprint A → B)`
 - A finished item (status in `done`) without Jira key is never synced
 - An issue whose type does not fit the kind is refused; move it to the
   right type in Jira first
@@ -75,6 +85,7 @@ or with one Jira rejects, every command prints the token guide.
   "label": "my_pm",
   "repoUrl": "https://github.com/example/my_pm",
   "sprint": 4711, // the sprint of tickets in no active or future sprint
+  "board": 313, // the agile board whose sprints tickets may name
   "issueTypes": { "epic": "Epic", "ticket": "Story" }, // the defaults
   "done": ["done", "Done"], // the default
   "fields": {
@@ -128,7 +139,8 @@ It prints:
 
 - Jira Data Center and Server only; Jira Cloud needs another kind of token
 - Only the epics and tickets of the current quarter are synced
-- Creates no sprints; moves a ticket only into the sprint of `jira.jsonc`
+- Creates no sprints; moves a ticket only into an active or future sprint
+  of `board`, or into the sprint of `jira.jsonc`
 
 ## How it works
 

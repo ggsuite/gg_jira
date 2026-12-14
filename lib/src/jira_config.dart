@@ -26,6 +26,7 @@ class JiraConfig {
     this.ticketIssueType = 'Story',
     this.language,
     this.sprint,
+    this.board,
     this.repoBranch = 'main',
     this.acceptanceCriteriaField,
     this.sprintField,
@@ -67,6 +68,7 @@ class JiraConfig {
     label: 'sample_pm',
     repoUrl: 'https://github.com/example/sample_pm',
     language: language,
+    board: 313,
     acceptanceCriteriaField: 'customfield_100',
     sprintField: 'customfield_200',
     epicNameField: 'customfield_300',
@@ -114,6 +116,7 @@ class JiraConfig {
       ticketIssueType: types['ticket'] as String? ?? d.ticketIssueType,
       language: json['language'] as String?,
       sprint: json['sprint'],
+      board: json['board'],
       repoBranch: json['repoBranch'] as String? ?? d.repoBranch,
       acceptanceCriteriaField: fields['acceptanceCriteria'] as String?,
       sprintField: fields['sprint'] as String?,
@@ -194,6 +197,11 @@ class JiraConfig {
   /// The sprint a ticket goes into when it is in no active or future
   /// sprint, as Jira expects it, e.g. its id; `null`: none.
   final Object? sprint;
+
+  /// The id of the agile board whose sprints are planned, e.g. `313`; a
+  /// ticket that names one of its active or future sprints goes into it.
+  /// `null`: the sprint a ticket names is not sent.
+  final Object? board;
 
   /// The branch the links in Jira lead to.
   final String repoBranch;

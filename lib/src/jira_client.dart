@@ -56,9 +56,18 @@ class JiraClient {
   /// Sends [body] with [method] to [route] below `/rest/api/2` and returns
   /// the decoded answer; `null` for an empty answer or a GET of something
   /// that does not exist.
-  Future<Object?> call(String method, String route, [Object? body]) async {
+  Future<Object?> call(String method, String route, [Object? body]) =>
+      _send(method, '/rest/api/2', route, body);
+
+  /// Sends [method] to [route] below [api], e.g. `/rest/api/2`, as [call].
+  Future<Object?> _send(
+    String method,
+    String api,
+    String route, [
+    Object? body,
+  ]) async {
     final request =
-        http.Request(method, Uri.parse('${config.baseUrl}/rest/api/2$route'))
+        http.Request(method, Uri.parse('${config.baseUrl}$api$route'))
           ..headers.addAll({
             'Authorization': 'Bearer $_token',
             'Content-Type': 'application/json',
@@ -156,6 +165,34 @@ class JiraClient {
       });
     }
     return true;
+  }
+
+  /// The sprints of the agile [board] in every state, as the Agile REST
+  /// API lists them: `id`, `name` and `state`, e.g. `active`, `future`
+  /// or `closed`.
+  Future<List<JiraJson>> sprints(Object board) async {
+    final out = <JiraJson>[];
+    for (var start = 0; ;) {
+      final page = await _send(
+        'GET',
+        '/rest/agile/1.0',
+        '/board/$board/sprint?state=active,future,closed'
+            '&startAt=$start&maxResults=50',
+      ) as JiraJson?;
+      if (page == null) {
+        throw JiraException(
+          'Jira knows no agile board $board. Check "board" in jira.jsonc.',
+        );
+      }
+      final values = (page['values'] as List<dynamic>).cast<JiraJson>();
+      out.addAll([
+        for (final s in values)
+          {'id': s['id'], 'name': s['name'], 'state': s['state']},
+      ]);
+      if (page['isLast'] != false || values.isEmpty) break;
+      start += values.length;
+    }
+    return out;
   }
 
   /// The settings of the sync.

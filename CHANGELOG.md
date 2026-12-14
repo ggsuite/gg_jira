@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Read the sprints of an agile board with `JiraClient.sprints`
+- Take the setting `board` from `jira.jsonc`: the agile board whose sprints
+the tickets name
+- Put a ticket into the sprint its row Sprint names when the sprint is
+active or future on the board; note a closed or unknown sprint and keep
+the ticket in its sprint or the one of `sprint`; never create a sprint
+- Show `(sprint A → B)` in the dry run of push
+
+### Changed
+
+- Put a ticket into the sprint its file names
+
+Read the sprints of the agile board &quot;board&quot; of jira.jsonc once per run
+Set an active or future sprint named in the row Sprint; note a closed or unknown one and never create a sprint
+Show (sprint A → B) in the dry run of push
+
 ## 0.2.1 - 2026-12-14
 
 - Set the assignee again after a status transition: a Jira workflow may

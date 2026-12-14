@@ -6,11 +6,14 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 /// A Jira server that keeps its issues in memory and speaks the part of
 /// the REST API v2 the sync uses. Answers 401 unless the token is
 /// `secret`. Custom fields: 100 acceptance criteria, 200 sprint, 300 Epic
 /// Name — required on a new epic, as in Jira Data Center —, 400 Epic Link.
+/// Speaks the sprint listing of the Agile REST API for the boards of
+/// [boards].
 class FakeJira {
   late HttpServer _server;
   final issues = <String, Map<String, dynamic>>{};
@@ -25,8 +28,22 @@ class FakeJira {
   /// function that assigns the issue to whoever moves it; `null`: none.
   Map<String, dynamic>? assignOnTransition;
 
-  /// The names of the sprints a sprint id is set to.
-  final sprintNames = <int, String>{42: 'MM'};
+  /// The sprints of each agile board, as the Agile REST API lists them.
+  final boards = <int, List<Map<String, dynamic>>>{
+    313: [
+      {'id': 30, 'name': 'Sprint ABC-2026-45/46', 'state': 'closed'},
+      {'id': 50, 'name': 'Sprint ABC-2026-49/50', 'state': 'active'},
+      {'id': 42, 'name': 'MM', 'state': 'future'},
+      {'id': 51, 'name': 'Sprint ABC-2026-51/52', 'state': 'future'},
+      {'id': 52, 'name': 'Sprint Abc-2026-53/54', 'state': 'future'},
+    ],
+  };
+
+  /// The issue and sprint id of each issue put into a sprint, in order.
+  final sprintPuts = <String>[];
+
+  /// How many sprints a page of the sprint listing holds at most.
+  var sprintPageSize = 2;
   var _next = 10;
 
   // Eingegangen → In Progress → Done, and back
@@ -84,6 +101,7 @@ class FakeJira {
   Future<void> _handle(HttpRequest req) async {
     final body = await utf8.decoder.bind(req).join();
     final path = req.uri.path.replaceFirst('/rest/api/2', '');
+    final q = req.uri.queryParameters;
     requests.add('${req.method} $path');
     final res = req.response..headers.contentType = ContentType.json;
 
@@ -99,6 +117,24 @@ class FakeJira {
       return res.close();
     }
 
+    final board = RegExp(r'^/rest/agile/1.0/board/(\d+)/sprint$')
+        .firstMatch(path);
+    if (req.method == 'GET' && board != null) {
+      final sprints = boards[int.parse(board[1]!)];
+      if (sprints == null) return send(null, 404);
+      if (q['state'] != 'active,future,closed') {
+        return send({'error': 'state ${q['state']}'}, 400);
+      }
+      final start = int.parse(q['startAt']!);
+      final size = min(int.parse(q['maxResults']!), sprintPageSize);
+      final values = sprints.skip(start).take(size).toList();
+      return send({
+        'startAt': start,
+        'maxResults': size,
+        'isLast': start + values.length >= sprints.length,
+        'values': values,
+      });
+    }
     if (req.method == 'GET' && path == '/search') {
       final label = RegExp(r'labels = "([^"]+)"')
           .firstMatch(req.uri.queryParameters['jql']!)!
@@ -142,7 +178,16 @@ class FakeJira {
       for (final e in f.entries) {
         if (e.key == 'customfield_200' && e.value is int) {
           final id = e.value as int;
-          setSprint(key, id, sprintNames[id] ?? 'Sprint $id');
+          sprintPuts.add('$key $id');
+          final s = boards.values
+              .expand((b) => b)
+              .firstWhere((s) => s['id'] == id);
+          setSprint(
+            key,
+            id,
+            s['name'] as String,
+            state: (s['state'] as String).toUpperCase(),
+          );
           continue;
         }
         fields(key)[e.key as String] = e.key == 'assignee' && e.value != null
