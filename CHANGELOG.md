@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 - 2026-12-14
+
+- Set the assignee again after a status transition: a Jira workflow may
+assign the issue to whoever moves it, and the lead of the file wins
+
+### Changed
+
+- Set the assignee again after a status transition
+
 ## 0.2.0 - 2026-12-14
 
 ### Added
