@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 - 2026-12-14
 
 ### Added
 
@@ -15,10 +15,6 @@ the ticket in its sprint or the one of `sprint`; never create a sprint
 ### Changed
 
 - Put a ticket into the sprint its file names
-
-Read the sprints of the agile board &quot;board&quot; of jira.jsonc once per run
-Set an active or future sprint named in the row Sprint; note a closed or unknown one and never create a sprint
-Show (sprint A → B) in the dry run of push
 
 ## 0.2.1 - 2026-12-14
 
