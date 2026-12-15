@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2 - 2026-12-15
+
+- An epic or ticket that is done in the repo and closed in Jira is
+`closed` and leaves the sync; the push that closes an issue no longer
+fails when its workflow makes the closed issue read-only
+
+### Changed
+
+- Let closed epics and tickets leave the sync
+
 ## 0.3.1 - 2026-12-15
 
 - Leave out the fields Jira refuses for an issue, e.g. the assignee of a

@@ -59,6 +59,13 @@ on main goes to Jira`, the other files go on and the push exits with 1.
 `status` and `pull` run on every branch. A repo that is no git work tree is
 not checked.
 
+An epic or ticket that is done in the repo, its status is in `done`, and
+has reached the last Jira status of its path in `statuses`, is `closed`:
+it has left the sync, `pull` does not list it and `push` does not send it.
+The push that closes an issue does not fail when the workflow makes the
+closed issue read-only; it notes `closed in Jira; it takes no further
+changes`. A field Jira refuses for an issue is left out and named.
+
 - A new item gets its Jira key: file name, title line, row `Jira` — added
   above the row `Status` when missing — and every link in the current
   quarter and the READMEs. `004-x.md` becomes `abc-12-x.md`,

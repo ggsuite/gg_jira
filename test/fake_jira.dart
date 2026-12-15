@@ -24,6 +24,10 @@ class FakeJira {
   /// The fields of each create, in order.
   final created = <Map<String, dynamic>>[];
 
+  /// The statuses in which an issue takes no changes at all, like a
+  /// workflow that makes closed issues read-only.
+  final readOnlyStatuses = <String>{};
+
   /// The fields an issue in a status refuses, like a screen of a closed
   /// issue that does not hold the assignee: status name -> field names.
   final lockedFields = <String, Set<String>>{};
@@ -177,6 +181,16 @@ class FakeJira {
     if (issue == null) return send(null, 404);
 
     if (sub == null && req.method == 'GET') return send(issue);
+    if (const ['PUT', 'POST'].contains(req.method) &&
+        sub != '/transitions' &&
+        readOnlyStatuses.contains(fields(key)['status']['name'])) {
+      return send({
+        'errorMessages': [
+          'You do not have permission to edit issues in this project.',
+        ],
+        'errors': <String, String>{},
+      }, 403);
+    }
     if (sub == null && req.method == 'PUT') {
       final f = (input as Map)['fields'] as Map? ?? {};
       final locked = lockedFields[fields(key)['status']['name']] ?? const {};
