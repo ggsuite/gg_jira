@@ -95,7 +95,11 @@ class JiraClient {
     if (status == 404 && method == 'GET') return null;
     if (status < 200 || status >= 300) {
       final shown = text.length > 400 ? text.substring(0, 400) : text;
-      throw JiraException('Jira answered $method $route with $status: $shown');
+      throw JiraException(
+        'Jira answered $method $route with $status: $shown',
+        status: status,
+        body: text,
+      );
     }
     if (text.isEmpty) return null;
     try {

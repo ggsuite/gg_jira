@@ -24,6 +24,10 @@ class FakeJira {
   /// The fields of each create, in order.
   final created = <Map<String, dynamic>>[];
 
+  /// The fields an issue in a status refuses, like a screen of a closed
+  /// issue that does not hold the assignee: status name -> field names.
+  final lockedFields = <String, Set<String>>{};
+
   /// The user a transition assigns the issue to, like a workflow post
   /// function that assigns the issue to whoever moves it; `null`: none.
   Map<String, dynamic>? assignOnTransition;
@@ -175,6 +179,25 @@ class FakeJira {
     if (sub == null && req.method == 'GET') return send(issue);
     if (sub == null && req.method == 'PUT') {
       final f = (input as Map)['fields'] as Map? ?? {};
+      final locked = lockedFields[fields(key)['status']['name']] ?? const {};
+      if (locked.contains('*')) {
+        return send({
+          'errorMessages': ['The issue is read only.'],
+          'errors': <String, String>{},
+        }, 400);
+      }
+      final refused = f.keys.where(locked.contains).toList();
+      if (refused.isNotEmpty) {
+        return send({
+          'errorMessages': <String>[],
+          'errors': {
+            for (final k in refused)
+              k:
+                  "Field '$k' cannot be set. It is not on the appropriate "
+                  'screen, or unknown.',
+          },
+        }, 400);
+      }
       for (final e in f.entries) {
         if (e.key == 'customfield_200' && e.value is int) {
           final id = e.value as int;

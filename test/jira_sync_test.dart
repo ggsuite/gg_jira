@@ -797,6 +797,64 @@ void main() {
       expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
     });
 
+    test('a field Jira refuses is left out and named', () async {
+      await _run(['push', '--all', '--write']);
+      // A closed issue does not take an assignee any more
+      jira.lockedFields['Done'] = {'assignee'};
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_annaNew');
+        file.writeAsStringSync(
+          file.readAsStringSync().replaceFirst(
+            RegExp(r'Status:(\s*)\| Entwurf'),
+            'Status: | done',
+          ),
+        );
+      }
+      // The first push closes it: only the assignee after the move fails
+      final (code, out) = await _run(['push', '--all', '--write']);
+      expect(code, 0, reason: out);
+      expect(jira.fields('ABC-10')['status'], {'name': 'Done'});
+      expect(out, isNot(contains('does not take')));
+
+      // The next push finds it closed: the rest of the fields still goes
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_annaNew');
+        file.writeAsStringSync(
+          file.readAsStringSync().replaceFirst('# ABC-10: MM | ', '# ABC-10: '),
+        );
+      }
+      final (code2, out2) = await _run(['push', '--all', '--write']);
+      expect(code2, 0, reason: out2);
+      expect(out2, contains('Jira does not take assignee for this issue'));
+      expect(jira.fields('ABC-10')['summary'], isNot(startsWith('MM | ')));
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+    });
+
+    test('an answer that refuses no field of the push stops it', () async {
+      await _run(['push', '--all', '--write']);
+      jira.lockedFields['Eingegangen'] = {'*'};
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_annaNew');
+        file.writeAsStringSync('${file.readAsStringSync()}\nMehr.\n');
+      }
+      final (code, out) = await _run(['push', '--all', '--write']);
+      expect(code, 1);
+      expect(out, contains('✗ Jira answered PUT /issue/ABC-10 with 400'));
+    });
+
+    test('several refused fields are named together', () async {
+      await _run(['push', '--all', '--write']);
+      jira.lockedFields['Eingegangen'] = {'summary', 'unknown'};
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_annaNew');
+        file.writeAsStringSync('${file.readAsStringSync()}\nMehr.\n');
+      }
+      final (code, out) = await _run(['push', '--all', '--write']);
+      expect(code, 0, reason: out);
+      expect(out, contains('Jira does not take summary for this issue'));
+    });
+
     test('push moves the Jira status along the workflow', () async {
       await _run(['push', '--all', '--write']);
       for (final dir in [_de, _en]) {
