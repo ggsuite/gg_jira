@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-15
 
 ### Added
 
@@ -29,14 +29,6 @@ a label that is not in the file is removed in Jira
 now holds the labels; pull them and push each with `--resolved`. Pull
 first: a label that is only in Jira would be removed by the push
 - Sync labels both ways and send only what is on main
-
-Sync the labels of the row Labels with Jira in both directions
-Refuse labels with whitespace and propose the hyphenated form
-Append unknown labels to the label catalogue labels.md on pull --write
-Push only from repoBranch and only committed files
-Write links named by an issue key as plain keys in the Jira text
-Leave out sections and list groups that hold only placeholders
-Add the settings statusFields.labels and placeholders
 
 ## 0.2.2 - 2026-12-14
 
