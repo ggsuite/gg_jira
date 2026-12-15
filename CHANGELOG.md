@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 - 2026-12-15
+
+- Leave out the fields Jira refuses for an issue, e.g. the assignee of a
+closed one, send the rest and name them in a note, instead of stopping
+the push
+
+### Changed
+
+- Leave out the fields Jira refuses for an issue
+
 ## 0.3.0 - 2026-12-15
 
 ### Added

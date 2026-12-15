@@ -593,8 +593,9 @@ class JiraSync {
   /// Sends the fields, sprint, status and link of [item]; returns notes.
   Future<List<String>> _sendItem(PlanItem item, String key) async {
     final fields = issueFields(item);
-    await jira.call('PUT', '/issue/$key', {'fields': fields});
+    final refused = await _putFields(key, fields);
     final notes = <String>[
+      ...refused,
       if (config.epicLinkField case final f?
           when item.epicFile != null && fields[f] == null)
         'no Jira key for the epic ${item.epicFile}, so no epic link',
@@ -613,9 +614,7 @@ class JiraSync {
     ]);
     // A workflow may assign the issue to whoever moves it; the lead wins
     if (target != null && fields.containsKey('assignee')) {
-      await jira.call('PUT', '/issue/$key', {
-        'fields': {'assignee': fields['assignee']},
-      });
+      await _putFields(key, {'assignee': fields['assignee']});
     }
     if (moved != true) {
       notes.add(
@@ -633,6 +632,24 @@ class JiraSync {
       'syncedAt': DateTime.now().toUtc().toIso8601String(),
     });
     return notes;
+  }
+
+  // ...........................................................................
+  /// Sets [fields] of the issue [key]. Fields Jira refuses for the issue,
+  /// e.g. the assignee of a closed one, are left out and named in a note.
+  Future<List<String>> _putFields(String key, JiraJson fields) async {
+    try {
+      await jira.call('PUT', '/issue/$key', {'fields': fields});
+      return const [];
+    } on JiraException catch (e) {
+      final refused = e.refusedFields.keys.where(fields.containsKey).toList();
+      if (refused.isEmpty) rethrow;
+      final rest = {...fields}..removeWhere((k, _) => refused.contains(k));
+      if (rest.isNotEmpty) {
+        await jira.call('PUT', '/issue/$key', {'fields': rest});
+      }
+      return ['Jira does not take ${refused.join(', ')} for this issue'];
+    }
   }
 
   // ...........................................................................
