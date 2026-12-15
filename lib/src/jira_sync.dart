@@ -42,6 +42,9 @@ enum JiraState {
   /// The item names an issue that does not exist.
   missingInJira('missing in Jira'),
 
+  /// Done in the repo and closed in Jira: the item has left the sync.
+  closed('closed'),
+
   /// Nothing to do.
   inSync('in sync');
 
@@ -273,6 +276,10 @@ class JiraSync {
         ok = false;
         continue;
       }
+      if (e.state == JiraState.closed) {
+        ggLog('  ${e.describe()} — done on both sides, nothing to send');
+        continue;
+      }
       if (e.state == JiraState.inSync && !isResolved) {
         ggLog('  ${e.describe()} — nothing to send');
         continue;
@@ -312,11 +319,7 @@ class JiraSync {
   Future<List<JiraEntry>> compare() async {
     final items = repo
         .items(warn: ggLog)
-        .where(
-          (i) =>
-              i.key != null ||
-              !config.done.contains(i.status[config.statusRow]),
-        )
+        .where((i) => i.key != null || !_isDone(i))
         .toList();
     final byKey = {for (final i in await jira.labelled()) i['key']: i};
     // A few items at once, not one after the other, nor all at once
@@ -495,6 +498,9 @@ class JiraSync {
 
   // ...........................................................................
   JiraState _state(PlanItem item, JiraJson? property, JiraJson snap) {
+    if (_isDone(item) && snap['status'] == _targetStatus(item)?.last) {
+      return JiraState.closed;
+    }
     if (property == null) return JiraState.notLinkedYet;
     final repoChanged = property['repoHash'] != hash(item.text);
     final jiraChanged = property['jiraHash'] != snapshotHash(snap);
@@ -503,6 +509,11 @@ class JiraSync {
     if (jiraChanged) return JiraState.changedInJira;
     return JiraState.inSync;
   }
+
+  // ...........................................................................
+  /// Whether the status of [item] is one of the finished ones.
+  bool _isDone(PlanItem item) =>
+      config.done.contains(item.status[config.statusRow]);
 
   // ...........................................................................
   bool _mayPush(JiraEntry e, bool isResolved) {
@@ -601,36 +612,41 @@ class JiraSync {
         'no Jira key for the epic ${item.epicFile}, so no epic link',
       ...await _putSprint(item, key),
     ];
+    // The link goes first: a closed issue may take no changes any more
+    await jira.call('POST', '/issue/$key/remotelink', {
+      'globalId': 'pm-repo:${config.label}:$key',
+      'object': {
+        'url': repo.link(item.file),
+        'title': '${config.label}: ${item.basename}',
+      },
+    });
     final target = _targetStatus(item);
-    final [moved, _] = await Future.wait<Object?>([
-      target == null ? Future.value(true) : jira.transitionTo(key, target),
-      jira.call('POST', '/issue/$key/remotelink', {
-        'globalId': 'pm-repo:${config.label}:$key',
-        'object': {
-          'url': repo.link(item.file),
-          'title': '${config.label}: ${item.basename}',
-        },
-      }),
-    ]);
-    // A workflow may assign the issue to whoever moves it; the lead wins
-    if (target != null && fields.containsKey('assignee')) {
-      await _putFields(key, {'assignee': fields['assignee']});
-    }
-    if (moved != true) {
+    final moved = target == null || await jira.transitionTo(key, target);
+    if (!moved) {
       notes.add(
-        'Jira offers no way to "${target!.last}"; move it in Jira, or give '
+        'Jira offers no way to "${target.last}"; move it in Jira, or give '
         'its path in "statuses" of jira.jsonc',
       );
     }
-    final snap = snapshot((await jira.issue(key))!, item.kind);
-    await jira.setProperty(key, {
-      'repo': config.repoUrl,
-      'path': item.file,
-      'repoHash': hash(item.text),
-      'jiraHash': snapshotHash(snap),
-      'jira': snap,
-      'syncedAt': DateTime.now().toUtc().toIso8601String(),
-    });
+    try {
+      // A workflow may assign the issue to whoever moves it; the lead wins
+      if (target != null && fields.containsKey('assignee')) {
+        notes.addAll(await _putFields(key, {'assignee': fields['assignee']}));
+      }
+      final snap = snapshot((await jira.issue(key))!, item.kind);
+      await jira.setProperty(key, {
+        'repo': config.repoUrl,
+        'path': item.file,
+        'repoHash': hash(item.text),
+        'jiraHash': snapshotHash(snap),
+        'jira': snap,
+        'syncedAt': DateTime.now().toUtc().toIso8601String(),
+      });
+    } on JiraException catch (e) {
+      // The move closed the issue, and its workflow makes it read-only
+      if (e.status != 403 || !moved || !_isDone(item)) rethrow;
+      notes.add('closed in Jira; it takes no further changes');
+    }
     return notes;
   }
 

@@ -60,6 +60,14 @@ on main goes to Jira` zurückgehalten, die anderen Dateien gehen weiter und
 der Push endet mit 1. `status` und `pull` laufen auf jedem Zweig. Ein
 Repo, das kein git-Arbeitsverzeichnis ist, wird nicht geprüft.
 
+Ein Epic oder Ticket, das im Repo fertig ist, sein Status steht in `done`,
+und in Jira den letzten Status seines Wegs aus `statuses` erreicht hat, ist
+`closed`: Es hat den Sync verlassen, `pull` listet es nicht und `push`
+überträgt es nicht. Der Push, der einen Vorgang schließt, scheitert nicht
+daran, dass der Workflow den geschlossenen Vorgang schreibschützt; er merkt
+`closed in Jira; it takes no further changes` an. Ein Feld, das Jira für
+einen Vorgang ablehnt, wird weggelassen und genannt.
+
 - Ein neues Element bekommt seinen Jira-Schlüssel: Dateiname, Titelzeile,
   Zeile `Jira` — fehlt sie, über der Zeile `Status` eingefügt — und jeder
   Link im aktuellen Quartal und in den READMEs. Aus `004-x.md` wird

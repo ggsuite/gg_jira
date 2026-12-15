@@ -799,24 +799,24 @@ void main() {
 
     test('a field Jira refuses is left out and named', () async {
       await _run(['push', '--all', '--write']);
-      // A closed issue does not take an assignee any more
-      jira.lockedFields['Done'] = {'assignee'};
+      // An issue in progress does not take an assignee in this workflow
+      jira.lockedFields['In Progress'] = {'assignee'};
       for (final dir in [_de, _en]) {
         final file = File('${repo.path}/$dir/$_annaNew');
         file.writeAsStringSync(
           file.readAsStringSync().replaceFirst(
             RegExp(r'Status:(\s*)\| Entwurf'),
-            'Status: | done',
+            'Status: | in Arbeit',
           ),
         );
       }
-      // The first push closes it: only the assignee after the move fails
+      // The first push moves it: only the assignee after the move fails
       final (code, out) = await _run(['push', '--all', '--write']);
       expect(code, 0, reason: out);
-      expect(jira.fields('ABC-10')['status'], {'name': 'Done'});
-      expect(out, isNot(contains('does not take')));
+      expect(jira.fields('ABC-10')['status'], {'name': 'In Progress'});
+      expect(out, contains('Jira does not take assignee for this issue'));
 
-      // The next push finds it closed: the rest of the fields still goes
+      // The next push finds it locked: the rest of the fields still goes
       for (final dir in [_de, _en]) {
         final file = File('${repo.path}/$dir/$_annaNew');
         file.writeAsStringSync(
@@ -829,6 +829,56 @@ void main() {
       expect(jira.fields('ABC-10')['summary'], isNot(startsWith('MM | ')));
       final (_, status) = await _run(['status']);
       expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+    });
+
+    test('an item done on both sides leaves the sync', () async {
+      await _run(['push', '--all', '--write']);
+      // A closed issue is read-only in this workflow
+      jira.readOnlyStatuses.add('Done');
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_annaNew');
+        file.writeAsStringSync(
+          file.readAsStringSync().replaceFirst(
+            RegExp(r'Status:(\s*)\| Entwurf'),
+            'Status: | done',
+          ),
+        );
+      }
+      // The push that closes the issue does not fail on it
+      final (code, out) = await _run(['push', '--all', '--write']);
+      expect(code, 0, reason: out);
+      expect(jira.fields('ABC-10')['status'], {'name': 'Done'});
+      expect(out, contains('closed in Jira; it takes no further changes'));
+
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'closed\s+epic\s+ABC-10')));
+      final (_, pull) = await _run(['pull']);
+      expect(pull, isNot(contains('ABC-10')));
+
+      // Named or not, it is not sent again
+      final (code2, out2) = await _run(['push', '$_de/$_annaNew', '--write']);
+      expect(code2, 0, reason: out2);
+      expect(out2, contains('done on both sides, nothing to send'));
+      final (code3, out3) = await _run(['push', '--all', '--write']);
+      expect(code3, 0, reason: out3);
+      expect(out3, isNot(contains('ABC-10')));
+    });
+
+    test('a read-only issue that is not done stops the push', () async {
+      await _run(['push', '--all', '--write']);
+      jira.readOnlyStatuses.add('In Progress');
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_annaNew');
+        file.writeAsStringSync(
+          file.readAsStringSync().replaceFirst(
+            RegExp(r'Status:(\s*)\| Entwurf'),
+            'Status: | in Arbeit',
+          ),
+        );
+      }
+      final (code, out) = await _run(['push', '--all', '--write']);
+      expect(code, 1);
+      expect(out, contains('with 403'));
     });
 
     test('an answer that refuses no field of the push stops it', () async {
