@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2026-12-15
 
 - Leave out the fields Jira refuses for an issue, e.g. the assignee of a
 closed one, send the rest and name them in a note, instead of stopping
@@ -9,9 +9,6 @@ the push
 ### Changed
 
 - Leave out the fields Jira refuses for an issue
-
-A closed issue may not take an assignee: send the rest and note it
-JiraException carries the status and body of the answer
 
 ## 0.3.0 - 2026-12-15
 
