@@ -62,6 +62,10 @@ void main() {
         [c.jiraRow, c.statusRow, c.sprintRow, c.leadRow, c.estimateRow],
         ['Jira', 'Status', 'Sprint', 'Lead', 'Estimate'],
       );
+      expect(c.labelsRow, 'Labels');
+      expect(c.placeholders, JiraConfig.defaultPlaceholders);
+      expect(c.placeholders, contains('Bisher keine zugeordnet'));
+      expect(c.placeholders, contains('n. n.'));
       expect(c.statuses, isEmpty);
       expect(c.footer, contains('{link}'));
     });
@@ -85,7 +89,8 @@ void main() {
           'ticket': ['B'],
         },
         'done': ['fertig'],
-        'statusFields': {'estimate': 'Schätzung'},
+        'statusFields': {'estimate': 'Schätzung', 'labels': 'Schlagworte'},
+        'placeholders': ['Nichts'],
         'statuses': {
           'done': ['In Progress', 'Done'],
           'draft': 'Open',
@@ -107,6 +112,8 @@ void main() {
       expect(c.descriptionSections(ItemKind.ticket), ['B']);
       expect(c.done, ['fertig']);
       expect(c.estimateRow, 'Schätzung');
+      expect(c.labelsRow, 'Schlagworte');
+      expect(c.placeholders, ['Nichts']);
       expect(c.statuses, {
         'done': ['In Progress', 'Done'],
         'draft': ['Open'],

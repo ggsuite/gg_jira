@@ -155,7 +155,9 @@ class JiraPullCommand extends JiraSyncCommand {
     argParser.addFlag(
       'write',
       negatable: false,
-      help: 'Take over sprint and lead into every language copy.',
+      help:
+          'Take over sprint, lead and labels into every language copy; '
+          'add unknown labels to labels.md.',
     );
   }
 
@@ -207,7 +209,8 @@ class JiraPushCommand extends JiraSyncCommand {
   @override
   String get description =>
       'Creates and updates the named epics and tickets in Jira; with --all '
-      'every one that is new or changed in the repo, epics first.';
+      'every one that is new or changed in the repo, epics first. Only what '
+      'is committed on the main branch of the repo is sent.';
 
   @override
   Future<bool> exec(JiraSync sync) => sync.push(

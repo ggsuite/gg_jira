@@ -98,6 +98,32 @@ class PmRepo {
     return out;
   }
 
+  /// The label catalogue of [lang], relative to the root: `labels.md` of
+  /// the current quarter.
+  String labelsFile([String? lang]) =>
+      'pm/${lang ?? language}/$quarter/labels.md';
+
+  /// The labels the catalogue of [lang] knows: its `## <label>` headings.
+  List<String> labels([String? lang]) {
+    final file = labelsFile(lang);
+    if (!exists(file)) return [];
+    return [
+      for (final line in read(file).split(RegExp(r'\r?\n')))
+        ?_heading.firstMatch(line)?[1],
+    ];
+  }
+
+  /// Appends [label] to the catalogue of [lang] unless it knows it; a
+  /// missing catalogue is created. Returns whether it was appended.
+  bool addLabel(String label, [String? lang]) {
+    if (labels(lang).contains(label)) return false;
+    final file = labelsFile(lang);
+    final text = exists(file) ? read(file) : '# Labels\n';
+    final gap = text.endsWith('\n') ? '' : '\n';
+    write(file, '$text$gap\n## $label\n');
+    return true;
+  }
+
   /// The Jira name of each person of `team/people.md`, read once.
   late final Map<String, String> people = _readPeople();
 

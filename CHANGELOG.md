@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Sync labels in both directions: the row `Labels` of the status table
+(`statusFields.labels`) names them, comma-separated; a push makes the
+labels of the issue exactly these plus the label of the repo
+- Refuse a label with whitespace and propose its hyphenated form
+- Show a label set or removed in Jira with `pull`; `pull --write` writes
+the labels into every language copy and appends unknown ones to the label
+catalogue `labels.md` of every language
+- Push only from the branch `repoBranch` and only committed files, when the
+repo is a git work tree; `RepoGit` asks git
+- Take the setting `placeholders` from `jira.jsonc`
+- `JiraMarkup.withoutPlaceholders`, `PmRepo.labels`, `PmRepo.addLabel`,
+`JiraSync.labelsOf`; `putStatusField` inserts below a row with `after`
+
+### Changed
+
+- Write a link whose text is an issue key of the project as the plain key
+in the text sent to Jira
+- Leave out sections, acceptance criteria and list groups that hold only
+placeholders
+- Set the labels of an issue instead of only adding the label of the repo:
+a label that is not in the file is removed in Jira
+- Issues synced before show `changed in Jira` once, because the snapshot
+now holds the labels; pull them and push each with `--resolved`. Pull
+first: a label that is only in Jira would be removed by the push
+- Sync labels both ways and send only what is on main
+
+Sync the labels of the row Labels with Jira in both directions
+Refuse labels with whitespace and propose the hyphenated form
+Append unknown labels to the label catalogue labels.md on pull --write
+Push only from repoBranch and only committed files
+Write links named by an issue key as plain keys in the Jira text
+Leave out sections and list groups that hold only placeholders
+Add the settings statusFields.labels and placeholders
+
 ## 0.2.2 - 2026-12-14
 
 ### Added

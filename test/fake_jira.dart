@@ -192,11 +192,10 @@ class FakeJira {
         }
         fields(key)[e.key as String] = e.key == 'assignee' && e.value != null
             ? {'name': (e.value as Map)['name']}
+            : e.key == 'labels'
+            // Jira keeps the labels of an issue sorted
+            ? ((e.value as List).cast<String>().toList()..sort())
             : e.value;
-      }
-      final update = input['update'] as Map? ?? {};
-      for (final l in update['labels'] as List? ?? []) {
-        (fields(key)['labels'] as List).add((l as Map)['add']);
       }
       return send(null, 204);
     }

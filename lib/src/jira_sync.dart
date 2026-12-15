@@ -16,6 +16,7 @@ import 'jira_config.dart';
 import 'jira_exception.dart';
 import 'jira_markup.dart';
 import 'pm_repo.dart';
+import 'repo_git.dart';
 
 // #############################################################################
 /// Where an epic or ticket stands between the repo and Jira.
@@ -122,17 +123,27 @@ class JiraEntry {
 /// both directions.
 class JiraSync {
   /// Constructor
-  JiraSync({required this.repo, required this.jira, required this.ggLog});
+  ///
+  /// - [git] tells the branch of the repo and what is not committed; by
+  ///   default git in the root of [repo]
+  JiraSync({
+    required this.repo,
+    required this.jira,
+    required this.ggLog,
+    RepoGit? git,
+  }) : git = git ?? RepoGit(root: repo.root);
 
   /// A realistic instance on the repo at [root].
   factory JiraSync.example({
     required String root,
     JiraClient? jira,
     GgLog? ggLog,
+    RepoGit? git,
   }) => JiraSync(
     repo: PmRepo.example(root: root),
     jira: jira ?? JiraClient.example(),
     ggLog: ggLog ?? print,
+    git: git,
   );
 
   // ...........................................................................
@@ -150,7 +161,8 @@ class JiraSync {
 
   // ...........................................................................
   /// Shows what changed in Jira and the issues that exist only there;
-  /// with [write] takes over sprint and lead into every language copy.
+  /// with [write] takes over sprint, lead and labels into every language
+  /// copy, and appends the labels the label catalogue does not know.
   Future<List<JiraEntry>> pull({bool write = false}) async {
     final entries = await compare();
     const shown = {
@@ -187,6 +199,10 @@ class JiraSync {
   /// the repo; epics before tickets. Without any it sends nothing. Only
   /// [write] sends them. Returns `false` when nothing was named or an item
   /// was held back.
+  ///
+  /// Only what is on the branch `repoBranch` goes to Jira: in a git work
+  /// tree on another branch it throws, and a file with uncommitted changes
+  /// is held back.
   Future<bool> push({
     List<String> files = const [],
     List<String> resolved = const [],
@@ -201,6 +217,17 @@ class JiraSync {
         '--all for every one that is new or changed in the repo.',
       );
       return false;
+    }
+    final inGit = await git.isWorkTree();
+    if (inGit) {
+      final branch = await git.branch();
+      final main = config.repoBranch;
+      if (branch != main) {
+        throw JiraException(
+          'Only $main goes to Jira; the repo is on $branch. Merge the '
+          'change first, then push it from $main.',
+        );
+      }
     }
     final entries = await compare();
     for (final n in named) {
@@ -223,11 +250,26 @@ class JiraSync {
       ggLog('Nothing to push.');
       return true;
     }
+    // A create of this push rewrites files; what is committed is asked
+    // before
+    final uncommitted = <JiraEntry>{
+      if (inGit)
+        for (final e in selected)
+          if (await git.isUncommitted(repo.copies(e.item!))) e,
+    };
     var ok = true;
     final sent = <(String, PlanItem)>[];
     for (final e in selected) {
       final isResolved = resolvedNames.contains(e.item!.basename);
       if (!_mayPush(e, isResolved)) {
+        ok = false;
+        continue;
+      }
+      if (uncommitted.contains(e)) {
+        ggLog(
+          '✗ ${e.describe()} — commit and merge it first; only what is on '
+          '${config.repoBranch} goes to Jira',
+        );
         ok = false;
         continue;
       }
@@ -307,7 +349,8 @@ class JiraSync {
   // ...........................................................................
   /// What the sync compares on the Jira side of [issue], an item of
   /// [kind]: summary, status, assignee, issue type, the last sprint, the
-  /// hashes of the texts and, for a ticket, the epic link.
+  /// labels without the one of the repo, the hashes of the texts and, for
+  /// a ticket, the epic link.
   JiraJson snapshot(JiraJson issue, ItemKind kind) {
     final f = issue['fields'] as JiraJson;
     final sprints = sprintsOf(issue);
@@ -322,6 +365,10 @@ class JiraSync {
       'sprint': sprints.isEmpty
           ? null
           : {'id': sprints.last['id'], 'name': sprints.last['name']},
+      'labels': [
+        for (final l in f['labels'] as List<dynamic>? ?? const <dynamic>[])
+          if (l != config.label) '$l',
+      ]..sort(),
       'description': hash(f['description'] ?? ''),
       'acceptanceCriteria': ac == null ? null : hash(f[ac] ?? ''),
       if (kind == ItemKind.ticket && epicLink != null) 'epicLink': f[epicLink],
@@ -352,15 +399,29 @@ class JiraSync {
   String snapshotHash(JiraJson snapshot) =>
       hash({...snapshot, 'sprint': _sprintId(snapshot)});
 
+  /// The labels the row Labels of [item] names, comma-separated, without
+  /// links and backticks; none for an empty cell or a placeholder such as
+  /// "offen". The label of the repo is not among them.
+  List<String> labelsOf(PlanItem item) => {
+    for (final l in (_cell(item.status[config.labelsRow]) ?? '').split(','))
+      l.replaceAll('`', '').trim(),
+  }.where((l) => l.isNotEmpty && l != config.label).toList();
+
   /// The issue fields [item] fills.
   JiraJson issueFields(PlanItem item) {
     String? link(String target) => repo.link(item.file, target);
+    // What holds only placeholders says nothing and is left out
+    String wiki(String? md) => markup.toWiki(
+      markup.withoutPlaceholders(md ?? '', config.placeholders),
+      link,
+      project: config.project,
+    );
     final description = <String>[
       for (final name in config.descriptionSections(item.kind))
-        if (item.sections[name] case final md? when md.isNotEmpty) ...[
+        if (wiki(item.sections[name]) case final text when text.isNotEmpty) ...[
           'h2. $name',
           '',
-          markup.toWiki(md, link),
+          text,
           '',
         ],
       '----',
@@ -372,15 +433,16 @@ class JiraSync {
     final fields = <String, dynamic>{
       'summary': item.title,
       'description': description,
+      // Exactly these: a label that left the file leaves the issue
+      'labels': [config.label, ...labelsOf(item)],
     };
-    final ac = item.sections[config.acceptanceCriteriaSection];
+    final ac = wiki(item.sections[config.acceptanceCriteriaSection]);
     final acField = config.acceptanceCriteriaField;
     if (acField != null) {
-      fields[acField] = markup.toWiki(ac ?? '', link);
-    } else if (ac != null && ac.isNotEmpty) {
+      fields[acField] = ac;
+    } else if (ac.isNotEmpty) {
       fields['description'] =
-          'h2. ${config.acceptanceCriteriaSection}\n\n'
-          '${markup.toWiki(ac, link)}\n\n$description';
+          'h2. ${config.acceptanceCriteriaSection}\n\n$ac\n\n$description';
     }
     // No lead clears the assignee; a lead without a Jira name leaves it
     final lead = _lead(item);
@@ -414,6 +476,9 @@ class JiraSync {
 
   /// The Jira server.
   final JiraClient jira;
+
+  /// Tells the branch of the repo and what is not committed.
+  final RepoGit git;
 
   /// Where the output goes.
   final GgLog ggLog;
@@ -467,6 +532,15 @@ class JiraSync {
       );
       return false;
     }
+    for (final label in labelsOf(e.item!)) {
+      if (!label.contains(RegExp(r'\s'))) continue;
+      ggLog(
+        '✗ ${e.describe()} — the label "$label" holds whitespace, which '
+        'Jira labels cannot; write it as '
+        '${label.toLowerCase().replaceAll(RegExp(r'\s+'), '-')}',
+      );
+      return false;
+    }
     return true;
   }
 
@@ -482,7 +556,7 @@ class JiraSync {
         'project': {'key': config.project},
         'issuetype': {'name': config.issueType(item.kind)},
         'summary': item.title,
-        'labels': [config.label],
+        'labels': [config.label, ...labelsOf(item)],
         if (item.kind == ItemKind.epic && epicName != null)
           epicName: item.title,
       };
@@ -490,17 +564,6 @@ class JiraSync {
           await jira.call('POST', '/issue', {'fields': fields}) as JiraJson;
       key = created['key'] as String;
       item = repo.readItem(_renumber(item, key));
-    } else {
-      final labels = (e.issue!['fields'] as JiraJson)['labels'] as List?;
-      if (labels != null && !labels.contains(config.label)) {
-        await jira.call('PUT', '/issue/$key', {
-          'update': {
-            'labels': [
-              {'add': config.label},
-            ],
-          },
-        });
-      }
     }
     final notes = await _sendItem(item, key!);
     ggLog(
@@ -754,6 +817,7 @@ class JiraSync {
       for (final k in ['summary', 'status', 'assignee', 'type', 'epicLink'])
         if (before[k] != now[k]) k,
       if (_sprintId(before) != _sprintId(now)) 'sprint',
+      if (_labels(before) != _labels(now)) 'labels',
       if (before['description'] != now['description']) 'description',
       if (config.acceptanceCriteriaField != null &&
           before['acceptanceCriteria'] != now['acceptanceCriteria'])
@@ -762,6 +826,13 @@ class JiraSync {
   }
 
   Object? _sprintId(JiraJson snapshot) => (snapshot['sprint'] as Map?)?['id'];
+
+  /// The labels of [snapshot] as they are printed; `null` without any, as
+  /// in a snapshot of before the labels were synced.
+  String? _labels(JiraJson snapshot) {
+    final labels = snapshot['labels'] as List<dynamic>? ?? const <dynamic>[];
+    return labels.isEmpty ? null : labels.join(', ');
+  }
 
   String? _sprintName(Object? sprint) =>
       ((sprint as Map?)?['name'] as String?)?.replaceFirst(_sprintPrefix, '');
@@ -776,7 +847,8 @@ class JiraSync {
     ggLog(
       '  type: ${s['type'] ?? '—'}, '
       'status: ${s['status']}, assignee: ${s['assignee'] ?? '—'}, '
-      'sprint: ${_sprintName(s['sprint']) ?? '—'}',
+      'sprint: ${_sprintName(s['sprint']) ?? '—'}, '
+      'labels: ${_labels(s) ?? '—'}',
     );
     _printIssueText(e, const ['description', 'acceptanceCriteria']);
   }
@@ -786,10 +858,14 @@ class JiraSync {
     final before = e.previous;
     for (final c in changes) {
       const shown = ['summary', 'status', 'assignee', 'type', 'epicLink'];
-      if (!shown.contains(c) && c != 'sprint') continue;
-      final was = c == 'sprint' ? _sprintName(before[c]) : before[c];
-      final now = c == 'sprint' ? _sprintName(e.snapshot![c]) : e.snapshot![c];
-      ggLog('  $c: ${was ?? '—'} → ${now ?? '—'}');
+      const named = ['sprint', 'labels'];
+      if (!shown.contains(c) && !named.contains(c)) continue;
+      Object? show(JiraJson s) => switch (c) {
+        'sprint' => _sprintName(s[c]),
+        'labels' => _labels(s),
+        _ => s[c],
+      };
+      ggLog('  $c: ${show(before) ?? '—'} → ${show(e.snapshot!) ?? '—'}');
     }
     _printIssueText(e, changes);
   }
@@ -809,12 +885,20 @@ class JiraSync {
   }
 
   // ...........................................................................
-  /// Takes over sprint and lead from Jira into every language copy.
+  /// Takes over sprint, lead and labels from Jira into every language
+  /// copy, and appends the labels no label catalogue knows to it.
   void _takeOver(JiraEntry e, List<String> changes, Map<String, String> leads) {
     final s = e.snapshot!;
     final sprint = changes.contains('sprint') ? _sprintName(s['sprint']) : null;
     final lead = changes.contains('assignee') ? leads[s['assignee']] : null;
-    final taken = [if (sprint != null) 'sprint', if (lead != null) 'lead'];
+    final labels = changes.contains('labels')
+        ? (s['labels'] as List<dynamic>).cast<String>()
+        : null;
+    final taken = [
+      if (sprint != null) 'sprint',
+      if (lead != null) 'lead',
+      if (labels != null) 'labels',
+    ];
     if (taken.isEmpty) return;
     var written = 0;
     for (final file in repo.copies(e.item!)) {
@@ -839,11 +923,37 @@ class JiraSync {
         );
       }
       if (lead != null) set(config.leadRow, lead);
+      // No row is added for no labels
+      final row = config.labelsRow;
+      if (labels != null &&
+          (labels.isNotEmpty || statusTable(text).containsKey(row))) {
+        final next = putStatusField(
+          text,
+          row,
+          labels.join(', '),
+          section: config.statusSection,
+          after: config.statusRow,
+        );
+        if (next == null) {
+          ggLog('  ✗ $file has no status table for the row "$row:"');
+        } else {
+          text = next;
+        }
+      }
       if (text == before) continue;
       repo.write(file, text);
       written++;
     }
-    ggLog('  ✓ took over ${taken.join(' and ')} into $written file(s)');
+    final last = taken.removeLast();
+    final what = [if (taken.isNotEmpty) taken.join(', '), last].join(' and ');
+    ggLog('  ✓ took over $what into $written file(s)');
+    for (final label in labels ?? const <String>[]) {
+      var added = false;
+      for (final lang in repo.languages) {
+        added = repo.addLabel(label, lang) || added;
+      }
+      if (added) ggLog('  ✓ added label $label to labels.md');
+    }
   }
 
   // ...........................................................................

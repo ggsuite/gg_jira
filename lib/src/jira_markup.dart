@@ -19,11 +19,19 @@ class JiraMarkup {
 
   // ...........................................................................
   /// Turns [md] into Jira wiki markup, every link through [link].
-  String toWiki(String md, JiraLink link) {
+  ///
+  /// - [project] the key of the Jira project: a link whose text is one of
+  ///   its issue keys, e.g. `[ABC-12](x.md)`, becomes the plain key, which
+  ///   Jira links itself
+  String toWiki(String md, JiraLink link, {String? project}) {
     final out = <String>[];
+    final key = project == null
+        ? null
+        : RegExp('^${RegExp.escape(project)}-\\d+\$');
+    String inline(String md) => _inline(md, link, key);
     String? quote;
     void flushQuote() {
-      if (quote != null) out.add('{quote}${_inline(quote!, link)}{quote}');
+      if (quote != null) out.add('{quote}${inline(quote!)}{quote}');
       quote = null;
     }
 
@@ -38,12 +46,11 @@ class JiraMarkup {
         out.add('');
         continue;
       }
-      final item = RegExp(r'^(\s*)(?:[-*]|\d+\.) (\[([ xX])\] )?(.*)$')
-          .firstMatch(line);
+      final item = _item.firstMatch(line);
       if (item != null) {
         final depth = item[1]!.length ~/ 2 + 1;
         final box = item[2] == null ? '' : (item[3] == ' ' ? '☐ ' : '☑ ');
-        out.add('${'*' * depth} $box${_inline(item[4]!, link)}');
+        out.add('${'*' * depth} $box${inline(item[4]!)}');
         continue;
       }
       if (RegExp(r'^\s*\|').hasMatch(line)) {
@@ -54,17 +61,74 @@ class JiraMarkup {
             .replaceFirst(RegExp(r'\|$'), '')
             .split(RegExp(r'(?<!\\)\|'))
             .map((c) {
-              final cell = _inline(c.trim(), link);
+              final cell = inline(c.trim());
               return cell.isEmpty ? ' ' : cell;
             });
         final header = out.isEmpty || !out.last.startsWith('|');
         out.add(header ? '||${cells.join('||')}||' : '|${cells.join('|')}|');
         continue;
       }
-      out.add(_inline(line.trim(), link));
+      out.add(inline(line.trim()));
     }
     flushQuote();
     return out.join('\n').trim();
+  }
+
+  // ...........................................................................
+  /// Leaves out of [md] what holds nothing: a list item whose sub-items
+  /// are all [placeholders], with them, e.g. `- Goals` above
+  /// `  - None assigned yet`. Returns the empty text when only
+  /// placeholders or nothing is left.
+  ///
+  /// A placeholder is a list item or a paragraph whose text is one of
+  /// [placeholders], without a trailing period and in any case.
+  String withoutPlaceholders(String md, List<String> placeholders) {
+    final known = {for (final p in placeholders) _bare(p)};
+    final lines = _blocks(md);
+    // The indent of each list item and its text; null for other lines
+    final items = [
+      for (final line in lines)
+        if (_item.firstMatch(line) case final m?)
+          (m[1]!.length, m[4]!)
+        else
+          null,
+    ];
+    // Where what is below the list item at i ends
+    int end(int i) {
+      var end = i + 1;
+      for (var j = i + 1; j < lines.length; j++) {
+        if (items[j] case (final indent, _) when indent > items[i]!.$1) {
+          end = j + 1;
+        } else if (lines[j].trim().isNotEmpty) {
+          break;
+        }
+      }
+      return end;
+    }
+
+    bool isLeaf(int i) => end(i) == i + 1;
+    bool isPlaceholder(int i) =>
+        known.contains(_bare(items[i]?.$2 ?? lines[i]));
+    final kept = <int>[];
+    for (var i = 0; i < lines.length; i++) {
+      final last = items[i] == null ? i : end(i) - 1;
+      final leaves = [
+        for (var j = i + 1; j <= last; j++)
+          if (items[j] != null && isLeaf(j)) j,
+      ];
+      if (leaves.isNotEmpty && leaves.every(isPlaceholder)) {
+        i = last;
+      } else {
+        kept.add(i);
+      }
+    }
+    final said = kept.where((i) => lines[i].trim().isNotEmpty);
+    if (said.every(isPlaceholder)) return '';
+    return kept
+        .map((i) => lines[i])
+        .join('\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
   }
 
   // ...........................................................................
@@ -80,10 +144,23 @@ class JiraMarkup {
   // Private
   // ######################
 
+  // A list item: indent, checkbox and text
+  static final _item = RegExp(r'^(\s*)(?:[-*]|\d+\.) (\[([ xX])\] )?(.*)$');
+
+  /// [text] as placeholders are compared: without emphasis, a trailing
+  /// period and case.
+  static String _bare(String text) => text
+      .trim()
+      .replaceAll(RegExp(r'^[*_`]+|[*_`]+$'), '')
+      .replaceFirst(RegExp(r'\.$'), '')
+      .trim()
+      .toLowerCase();
+
   // ...........................................................................
-  String _inline(String md, JiraLink link) => md
+  String _inline(String md, JiraLink link, RegExp? key) => md
       .replaceAll(r'\|', '&#124;')
       .replaceAllMapped(RegExp(r'\[([^\]]+)\]\(([^)]+)\)'), (m) {
+        if (key != null && key.hasMatch(m[1]!)) return m[1]!;
         final url = link(m[2]!);
         return url == null ? m[1]! : '[${m[1]!.replaceAll('|', '-')}|$url]';
       })

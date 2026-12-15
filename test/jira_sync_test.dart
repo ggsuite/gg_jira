@@ -74,6 +74,10 @@ String _read(String rel) => File('${repo.path}/$rel').readAsStringSync();
 bool _exists(String rel) => File('${repo.path}/$rel').existsSync();
 
 const _azure = 'https://dev.azure.com/sample-org/sample/_git/sample_pm';
+
+/// The link to [path] of the repo as it goes to Jira.
+String _url(String path) => '$_azure?path=/$path&version=GBmain&_a=preview';
+
 const _de = 'pm/de/2026-Q4/epics';
 const _en = 'pm/en/2026-Q4/epics';
 const _deT = 'pm/de/2026-Q4/tickets';
@@ -94,12 +98,15 @@ void _touchTicket(String name) {
 }
 
 /// Sets the row Sprint of the German copy of the ticket [name].
-void _setSprintRow(String name, String value) {
+void _setSprintRow(String name, String value) => _setRow(name, 'Sprint', value);
+
+/// Sets the row [row] of the German copy of the ticket [name].
+void _setRow(String name, String row, String value) {
   final file = File('${repo.path}/$_deT/$name');
   file.writeAsStringSync(
     putStatusField(
       file.readAsStringSync(),
-      'Sprint',
+      row,
       value,
       section: 'Status',
       before: 'Lead',
@@ -201,9 +208,10 @@ void main() {
         // The create of ABC-11 rewrote the link in the epic
         '✓ updated ABC-10 epic $_annaNew (links changed by this push)',
       ]);
+      // Jira links the key of the ticket itself
       expect(
         jira.fields('ABC-10')['description'],
-        contains('[ABC-11|$_azure?path=/$_deT/$_listNew'),
+        contains('||Ticket||Titel||Lead||\n|ABC-11|Baue die Liste|Anna|'),
       );
 
       // Jira: the epic
@@ -252,7 +260,12 @@ void main() {
       expect(t['customfield_300'], isNull);
       expect(t['customfield_200'].toString(), contains('id=42'));
       expect(t['description'], startsWith('h2. Aufgabe\n\nBaue die'));
-      expect(t['description'], contains('h2. Zahlt ein auf'));
+      expect(
+        t['description'],
+        contains(
+          'h2. Zahlt ein auf\n\n* Epics\n** ABC-10: Anna kann Ergebnisse sehen',
+        ),
+      );
       expect(jira.fields('ABC-12')['customfield_400'], 'ABC-7');
       expect(jira.properties['ABC-12']!['path'], '$_deT/$_importNew');
       // The finished ticket stays out of Jira
@@ -304,7 +317,7 @@ void main() {
         list,
         contains(
           '| Jira: | [ABC-11](${jira.url}/browse/ABC-11) |\n'
-          '| Status: | Entwurf |',
+          '| Status: | Entwurf             |',
         ),
       );
       final import = _read('$_enT/$_importNew');
@@ -383,8 +396,8 @@ void main() {
       expect(out, contains('✓ updated ABC-7'));
 
       final description = jira.fields('ABC-7')['description'] as String;
-      expect(description, contains('$_de/$_annaNew'));
-      expect(description, isNot(contains(_anna)));
+      expect(description, contains('abzutippen, wie ABC-10.{quote}'));
+      expect(description, isNot(contains('001')));
     });
 
     test('push refuses an item changed in Jira until resolved', () async {
@@ -832,6 +845,523 @@ void main() {
       final (code, out) = await _run(['push', '--resolved', _ben, '--write']);
       expect(code, 0, reason: out);
       expect(jira.fields('ABC-7')['labels'], ['sample_pm']);
+    });
+
+    group('labels', () {
+      /// The labels of the issue [key].
+      List<dynamic> labelsOf(String key) =>
+          jira.fields(key)['labels'] as List<dynamic>;
+
+      /// Makes the labels of the issue [key] in Jira [labels].
+      void setLabels(String key, List<String> labels) =>
+          jira.fields(key)['labels'] = labels;
+
+      Future<String> push(String name, {bool resolved = false}) async {
+        final (code, out) = await _run([
+          'push',
+          if (resolved) '--resolved',
+          name,
+          '--write',
+        ]);
+        expect(code, 0, reason: out);
+        return out;
+      }
+
+      test('of a new ticket go to Jira with the label of the repo', () async {
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 0, reason: out);
+        expect(jira.created[1]['labels'], [
+          'sample_pm',
+          'devops',
+          'next-sprint',
+        ]);
+        expect(labelsOf('ABC-11'), ['devops', 'next-sprint', 'sample_pm']);
+        // An item without the row has the label of the repo only
+        expect(labelsOf('ABC-10'), ['sample_pm']);
+        expect(labelsOf('ABC-12'), ['sample_pm']);
+        expect(jira.properties['ABC-11']!['jira']['labels'], [
+          'devops',
+          'next-sprint',
+        ]);
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
+      });
+
+      test('removed in the repo are removed in Jira', () async {
+        await _run(['push', '--all', '--write']);
+        _setRow(_listNew, 'Labels', 'devops');
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'changed in repo\s+ticket\s+ABC-11')));
+        await push(_listNew);
+        expect(labelsOf('ABC-11'), ['devops', 'sample_pm']);
+
+        // A placeholder names no label; the label of the repo stays
+        _setRow(_listNew, 'Labels', 'offen');
+        await push(_listNew);
+        expect(labelsOf('ABC-11'), ['sample_pm']);
+
+        _setRow(_listNew, 'Labels', '');
+        await push(_listNew);
+        expect(labelsOf('ABC-11'), ['sample_pm']);
+      });
+
+      test('are named without links and backticks, each once', () async {
+        _setRow(
+          _list,
+          'Labels',
+          '[devops](../labels.md#devops), `ux`, sample_pm, ux, ',
+        );
+        await push(_list);
+        expect(labelsOf('ABC-10'), ['devops', 'sample_pm', 'ux']);
+      });
+
+      test('with whitespace are refused, the others go on', () async {
+        _setRow(_list, 'Labels', 'devops, Nice  to have');
+        final (dryCode, dry) = await _run(['push', '--all']);
+        expect(dryCode, 1);
+        expect(dry, contains('the label "Nice  to have" holds whitespace'));
+
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 1);
+        expect(
+          out,
+          contains(
+            '$_list — the label "Nice  to have" holds whitespace, which '
+            'Jira labels cannot; write it as nice-to-have',
+          ),
+        );
+        expect(out, matches(RegExp(r'✗ new in repo\s+ticket\s+003')));
+        expect(out, contains('✓ created ABC-10 epic $_annaNew'));
+        expect(out, contains('✓ created ABC-11 ticket 2026-12-05-abc-11-'));
+        expect(_exists('$_deT/$_list'), isTrue);
+        expect(jira.issues.keys, isNot(contains('ABC-12')));
+      });
+
+      test('added in Jira are pulled into the row and the catalogue of '
+          'every language', () async {
+        await _run(['push', '--all', '--write']);
+        setLabels('ABC-11', ['devops', 'sample_pm', 'urgent', 'next-sprint']);
+
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'changed in Jira\s+ticket\s+ABC-11')));
+        final (code, out) = await _run(['pull']);
+        expect(code, 0, reason: out);
+        expect(
+          out,
+          contains(
+            '  labels: devops, next-sprint → devops, next-sprint, urgent',
+          ),
+        );
+        expect(out, isNot(contains('sample_pm')));
+        expect(
+          _read('$_deT/$_listNew'),
+          matches(_field('Labels', 'devops, next-sprint')),
+        );
+        expect(_read('pm/de/2026-Q4/labels.md'), isNot(contains('urgent')));
+
+        final (code2, out2) = await _run(['pull', '--write']);
+        expect(code2, 0, reason: out2);
+        expect(out2, contains('  ✓ took over labels into 2 file(s)'));
+        expect(out2, contains('  ✓ added label urgent to labels.md'));
+        expect(out2, isNot(contains('added label devops')));
+        for (final dir in [_deT, _enT]) {
+          expect(
+            _read('$dir/$_listNew'),
+            matches(_field('Labels', 'devops, next-sprint, urgent')),
+          );
+        }
+        expect(
+          _read('pm/de/2026-Q4/labels.md'),
+          endsWith('Soll in den nächsten Sprint.\n\n## urgent\n'),
+        );
+        expect(
+          _read('pm/en/2026-Q4/labels.md'),
+          endsWith('Is to go into the next sprint.\n\n## urgent\n'),
+        );
+
+        // As with sprint and lead: the file changed, so it is resolved
+        final (code3, out3) = await _run(['push', _listNew, '--write']);
+        expect(code3, 1);
+        expect(out3, contains('work in the changes from Jira first'));
+        await push(_listNew, resolved: true);
+        expect(labelsOf('ABC-11'), [
+          'devops',
+          'next-sprint',
+          'sample_pm',
+          'urgent',
+        ]);
+        final (_, status2) = await _run(['status']);
+        expect(status2, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
+        // A second pull adds nothing
+        final (_, out4) = await _run(['pull', '--write']);
+        expect(out4, isNot(contains('ABC-11')));
+        expect(out4, isNot(contains('added label')));
+      });
+
+      test('are pulled into a new row below the status and a new '
+          'catalogue, with sprint and lead', () async {
+        await _run(['push', '--all', '--write']);
+        File('${repo.path}/pm/en/2026-Q4/labels.md').deleteSync();
+        setLabels('ABC-10', ['ux', 'sample_pm', 'devops']);
+        jira.setSprint('ABC-10', 55, 'Sprint ABC-2026-51/52');
+        jira.fields('ABC-10')['assignee'] = {'name': 'ben'};
+
+        final (_, shown) = await _run(['pull']);
+        expect(shown, contains('  labels: — → devops, ux'));
+        final (code, out) = await _run(['pull', '--write']);
+        expect(code, 0, reason: out);
+        expect(
+          out,
+          contains('✓ took over sprint, lead and labels into 2 file(s)'),
+        );
+        expect(out, contains('✓ added label ux to labels.md'));
+        // English has no catalogue yet, so devops is new there
+        expect(out, contains('✓ added label devops to labels.md'));
+        expect(
+          _read('$_de/$_annaNew'),
+          contains(
+            '| Status: | Entwurf                    |\n'
+            '| Labels: | devops, ux |\n'
+            '| Sprint: |',
+          ),
+        );
+        expect(
+          _read('$_en/$_annaNew'),
+          matches(_field('Labels', 'devops, ux')),
+        );
+        expect(
+          _read('pm/en/2026-Q4/labels.md'),
+          '# Labels\n\n## devops\n\n## ux\n',
+        );
+        final de = _read('pm/de/2026-Q4/labels.md');
+        expect(de, endsWith('Sprint.\n\n## ux\n'));
+        expect(RegExp('## devops').allMatches(de), hasLength(1));
+      });
+
+      test('removed in Jira empty the row; no row is added for none', () async {
+        final en = File('${repo.path}/$_enT/$_list');
+        en.writeAsStringSync(
+          en.readAsStringSync().replaceFirst(RegExp(r'\| Labels:.*\n'), ''),
+        );
+        await _run(['push', '--all', '--write']);
+        setLabels('ABC-11', ['sample_pm']);
+
+        final (code, out) = await _run(['pull', '--write']);
+        expect(code, 0, reason: out);
+        expect(out, contains('  labels: devops, next-sprint → —'));
+        expect(out, contains('✓ took over labels into 1 file(s)'));
+        expect(out, isNot(contains('added label')));
+        expect(_read('$_deT/$_listNew'), matches(_field('Labels', '')));
+        expect(_read('$_enT/$_listNew'), isNot(contains('Labels')));
+        await push(_listNew, resolved: true);
+        expect(labelsOf('ABC-11'), ['sample_pm']);
+      });
+
+      test('are not pulled into a copy without a status table', () async {
+        await _run(['push', '--all', '--write']);
+        final en = File('${repo.path}/$_en/$_annaNew');
+        en.writeAsStringSync(
+          en.readAsStringSync().replaceAll(RegExp(r'\|.*\|\n'), ''),
+        );
+        setLabels('ABC-10', ['sample_pm', 'ux']);
+        final (code, out) = await _run(['pull', '--write']);
+        expect(code, 0, reason: out);
+        expect(
+          out,
+          contains(
+            '  ✗ $_en/$_annaNew has no status table for the row "Labels:"',
+          ),
+        );
+        expect(out, contains('✓ took over labels into 1 file(s)'));
+      });
+
+      test('of an issue made in Jira are shown', () async {
+        setLabels('ABC-9', ['sample_pm', 'plan']);
+        final (_, pull) = await _run(['pull']);
+        expect(pull, contains('sprint: —, labels: plan'));
+        expect(pull, contains('sprint: —, labels: —'), reason: 'ABC-7');
+      });
+
+      test('of an issue synced before show it changed in Jira once', () async {
+        await _run(['push', '--all', '--write']);
+        // As gg_jira 0.2 wrote the snapshot: without the labels
+        final property = jira.properties['ABC-10']!;
+        final old = {...property['jira'] as Map<String, dynamic>}
+          ..remove('labels');
+        property['jira'] = old;
+        property['jiraHash'] = hash({
+          ...old,
+          'sprint': (old['sprint'] as Map?)?['id'],
+        });
+
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'changed in Jira\s+epic\s+ABC-10')));
+        final (_, pull) = await _run(['pull', '--write']);
+        expect(pull, isNot(contains('\n  labels:')));
+        await push(_annaNew, resolved: true);
+        final (_, status2) = await _run(['status']);
+        expect(status2, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+      });
+    });
+
+    group('the text in Jira', () {
+      /// Appends [md] to the German copy of the ticket [name].
+      void append(String name, String md) {
+        final file = File('${repo.path}/$_deT/$name');
+        file.writeAsStringSync('${file.readAsStringSync()}$md');
+      }
+
+      test('names issues by their plain key and keeps other links', () async {
+        append(
+          _list,
+          '  - [ABC-7](../epics/$_ben): Ben, siehe [Rollen](../team/roles.md)\n'
+          '  - [XYZ-7](https://other.example.com/XYZ-7) und '
+          '[ABC-7 Import](../epics/$_ben)\n',
+        );
+        final before = _read('$_deT/$_list');
+        final (code, out) = await _run(['push', _list, '--write']);
+        expect(code, 0, reason: out);
+        final description = jira.fields('ABC-10')['description'] as String;
+        expect(
+          description,
+          contains(
+            '** ABC-7: Ben, siehe '
+            '[Rollen|${_url('pm/de/2026-Q4/team/roles.md')}]\n'
+            '** [XYZ-7|https://other.example.com/XYZ-7] und '
+            '[ABC-7 Import|$_azure?path=/$_de/$_ben',
+          ),
+        );
+        // The file keeps its links
+        expect(
+          _read('$_deT/abc-10-build-the-list.md'),
+          contains(before.substring(before.indexOf('  - [ABC-7]'))),
+        );
+      });
+
+      test('leaves out sections and list groups that hold only '
+          'placeholders', () async {
+        final file = File('${repo.path}/$_deT/$_list');
+        file.writeAsStringSync(
+          file.readAsStringSync().replaceFirst(
+            '- Epics\n',
+            '- Anforderungen\n'
+                '  - Bisher keine zugeordnet.\n'
+                '- Ziele\n'
+                '  - [Schnell](../goals/fast.md)\n'
+                '  - bisher keine\n'
+                '- Epics\n',
+          ),
+        );
+        append(
+          _list,
+          '\n## Noch nicht\n\n- Epics\n  - Kein Epic\n- Sonstiges\n'
+          '  - Keine\n'
+          '\n## Arbeitsschritte\n\n- [ ] offen\n'
+          '\n## Betroffene Repos\n\nBisher nichts benannt.\n'
+          '\n## Fragen\n\nKeine, die Liste ist klar.\n'
+          '\n## Akzeptanzkriterien\n\n- n. n.\n',
+        );
+        final before = _read('$_deT/$_list');
+
+        final (code, out) = await _run(['push', _list, '--write']);
+        expect(code, 0, reason: out);
+        final f = jira.fields('ABC-10');
+        expect(
+          f['description'],
+          startsWith(
+            'h2. Aufgabe\n\nBaue die Ergebnisliste.\n\n'
+            'h2. Zahlt ein auf\n\n'
+            '* Ziele\n'
+            '** [Schnell|${_url('pm/de/2026-Q4/goals/fast.md')}]\n'
+            '** bisher keine\n'
+            '* Epics\n'
+            '** [001|${_url('$_de/$_anna')}]: '
+            'Anna kann Ergebnisse sehen\n\n'
+            'h2. Fragen\n\nKeine, die Liste ist klar.\n\n'
+            '----\n',
+          ),
+        );
+        expect(f['customfield_100'], '');
+        // Only the key was written into the file
+        expect(
+          _read('$_deT/abc-10-build-the-list.md')
+              .split('\n')
+              .where((l) => !l.startsWith('| Jira:'))
+              .skip(1),
+          before.split('\n').skip(1),
+        );
+      });
+
+      test('leaves out the acceptance criteria of the description when '
+          'they hold only placeholders', () async {
+        final config = File('${repo.path}/jira.jsonc');
+        config.writeAsStringSync(
+          config.readAsStringSync().replaceFirst(
+            '"acceptanceCriteria": "customfield_100",',
+            '',
+          ),
+        );
+        append(_list, '\n## Akzeptanzkriterien\n\n- [ ] Offen.\n');
+        final (code, out) = await _run(['push', _list, '--write']);
+        expect(code, 0, reason: out);
+        expect(
+          jira.fields('ABC-10')['description'],
+          startsWith('h2. Aufgabe\n\n'),
+        );
+      });
+
+      test('takes the placeholders of jira.jsonc', () async {
+        final config = File('${repo.path}/jira.jsonc');
+        config.writeAsStringSync(
+          config.readAsStringSync().replaceFirst(
+            '"project": "ABC",',
+            '"project": "ABC", "placeholders": ["Noch nichts", "tbd"],',
+          ),
+        );
+        append(
+          _list,
+          '\n## Noch nicht\n\nKeine.\n'
+          '\n## Fragen\n\n- Gruppe\n  - TBD\n- noch nichts.\n',
+        );
+        final (code, out) = await _run(['push', _list, '--write']);
+        expect(code, 0, reason: out);
+        final description = jira.fields('ABC-10')['description'] as String;
+        expect(description, contains('h2. Noch nicht\n\nKeine.\n'));
+        expect(description, isNot(contains('Fragen')));
+      });
+    });
+
+    group('only what is on the main branch goes to Jira:', () {
+      void git(List<String> args) {
+        final result = Process.runSync('git', [
+          '-c',
+          'user.name=Anna',
+          '-c',
+          'user.email=anna@example.com',
+          '-c',
+          'commit.gpgsign=false',
+          '-c',
+          'core.hooksPath=/dev/null',
+          ...args,
+        ], workingDirectory: repo.path);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+      }
+
+      setUp(() {
+        git(['init', '--quiet', '--initial-branch=main']);
+        git(['add', '.']);
+        git(['commit', '--quiet', '-m', 'Plan the quarter']);
+      });
+
+      test('on another branch push refuses, even the dry run', () async {
+        git(['checkout', '--quiet', '-b', 'more-tickets']);
+        for (final args in [
+          ['push', '--all'],
+          ['push', _list, '--write'],
+        ]) {
+          final (code, out) = await _run(args);
+          expect(code, 1);
+          expect(
+            out,
+            '✗ Only main goes to Jira; the repo is on more-tickets. Merge '
+            'the change first, then push it from main.',
+          );
+        }
+        expect(jira.requests, isEmpty);
+
+        // status and pull are not restricted
+        final (code, status) = await _run(['status']);
+        expect(code, 0, reason: status);
+        expect(status, contains('new in repo      ticket  003'));
+        final (code2, pull) = await _run(['pull', '--write']);
+        expect(code2, 0, reason: pull);
+        expect(pull, contains('new in Jira'));
+      });
+
+      test('the branch is the one of jira.jsonc', () async {
+        final config = File('${repo.path}/jira.jsonc');
+        config.writeAsStringSync(
+          config.readAsStringSync().replaceFirst(
+            '"project": "ABC",',
+            '"project": "ABC", "repoBranch": "trunk",',
+          ),
+        );
+        final (code, out) = await _run(['push', _list]);
+        expect(code, 1);
+        expect(
+          out,
+          startsWith('✗ Only trunk goes to Jira; the repo is on main.'),
+        );
+        git(['checkout', '--quiet', '-b', 'trunk']);
+        final (code2, out2) = await _run(['push', _list]);
+        expect(code2, 0, reason: out2);
+        expect(out2, contains('→ create new in repo      ticket'));
+      });
+
+      test('a file with uncommitted changes is held back', () async {
+        _touchTicket(_list);
+        // Also a change of the copy that does not go to Jira, and a new file
+        final en = File('${repo.path}/$_en/$_anna');
+        en.writeAsStringSync('${en.readAsStringSync()}\nMore.\n');
+        File('${repo.path}/$_de/002-new.md')
+            .writeAsStringSync('# 002: Neu\n\n## Epic\n\n> Neu.\n');
+
+        final (dryCode, dry) = await _run(['push', '--all']);
+        expect(dryCode, 1);
+        expect(dry, contains('→ create new in repo      ticket  004'));
+        for (final name in [_list, _anna, '002-new.md']) {
+          expect(
+            dry,
+            contains(
+              '$name — commit and merge it first; only what is on main goes '
+              'to Jira',
+            ),
+          );
+        }
+
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 1);
+        expect(
+          out,
+          matches(RegExp(r'✗ new in repo\s+ticket\s+003\s+' + _list)),
+        );
+        expect(out, contains('✓ created ABC-10 ticket 2026-12-05-abc-10-'));
+        expect(jira.issues.keys, isNot(contains('ABC-11')));
+        expect(_exists('$_deT/$_list'), isTrue);
+      });
+
+      test('what is committed on main is sent', () async {
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 0, reason: out);
+        // The create of the epic rewrote the link in the ticket 003; it
+        // was committed when the push began, so it goes on
+        expect(out.split('\n'), [
+          '✓ created ABC-10 epic $_annaNew',
+          '✓ created ABC-11 ticket $_listNew (sprint 42 set)',
+          '✓ created ABC-12 ticket $_importNew (sprint 42 set)',
+          '✓ updated ABC-10 epic $_annaNew (links changed by this push)',
+        ]);
+
+        // The keys are in the files now; until they are committed nothing
+        // of them goes again
+        _touchTicket(_listNew);
+        final (code2, out2) = await _run(['push', '--all', '--write']);
+        expect(code2, 1);
+        expect(out2, contains('$_listNew — commit and merge it first'));
+        git(['add', '.']);
+        git(['commit', '--quiet', '-m', 'Take the Jira keys']);
+        final (code3, out3) = await _run(['push', '--all', '--write']);
+        expect(code3, 0, reason: out3);
+        expect(out3, '✓ updated ABC-11 ticket $_listNew');
+      });
+    });
+
+    test('a repo that is no git work tree is sent as it is', () async {
+      expect(Directory('${repo.path}/.git').existsSync(), isFalse);
+      _touchTicket(_list);
+      final (code, out) = await _run(['push', _list, '--write']);
+      expect(code, 0, reason: out);
+      expect(out, contains('✓ created ABC-10 ticket'));
     });
 
     test('example', () {

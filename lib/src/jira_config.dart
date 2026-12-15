@@ -56,6 +56,8 @@ class JiraConfig {
     this.sprintRow = 'Sprint',
     this.leadRow = 'Lead',
     this.estimateRow = 'Estimate',
+    this.labelsRow = 'Labels',
+    this.placeholders = defaultPlaceholders,
     this.statuses = const {},
     this.done = const ['done', 'Done'],
     this.footer = 'Source: {link} in the project management repo.',
@@ -136,6 +138,8 @@ class JiraConfig {
       sprintRow: rows['sprint'] as String? ?? d.sprintRow,
       leadRow: rows['lead'] as String? ?? d.leadRow,
       estimateRow: rows['estimate'] as String? ?? d.estimateRow,
+      labelsRow: rows['labels'] as String? ?? d.labelsRow,
+      placeholders: _strings(json['placeholders']) ?? d.placeholders,
       statuses: {
         for (final e in _map(json['statuses']).entries)
           e.key: e.value is List
@@ -254,6 +258,32 @@ class JiraConfig {
 
   /// The row of the status table with the estimate.
   final String estimateRow;
+
+  /// The row of the status table with the labels, comma-separated.
+  final String labelsRow;
+
+  /// The texts that stand for "nothing": a section or a list group of the
+  /// description that holds nothing else is not sent to Jira. Compared
+  /// without a trailing period, in any case.
+  final List<String> placeholders;
+
+  /// The [placeholders] when `jira.jsonc` names none.
+  static const defaultPlaceholders = [
+    'Bisher keine zugeordnet',
+    'Bisher nichts benannt',
+    'Bisher keine',
+    'Kein Epic',
+    'Keine',
+    'None assigned yet',
+    'None assigned so far',
+    'Nothing named yet',
+    'No epic',
+    'None',
+    'offen',
+    'open',
+    '-',
+    'n. n.',
+  ];
 
   /// The Jira statuses to walk to for each status of an item.
   final Map<String, List<String>> statuses;
