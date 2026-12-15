@@ -6,10 +6,11 @@ Baue die Ergebnisliste.
 
 ## Status
 
-|    Feld | Wert    |
-| ------: | ------- |
-| Status: | Entwurf |
-|   Lead: | Anna    |
+|    Feld | Wert                |
+| ------: | ------------------- |
+| Status: | Entwurf             |
+| Labels: | devops, next-sprint |
+|   Lead: | Anna                |
 
 ## Zahlt ein auf
 

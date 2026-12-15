@@ -36,7 +36,7 @@ dart pub add gg_jira
 
 ```bash
 jira status                        # was neu, geändert oder im Konflikt ist
-jira pull [--write]                # was sich in Jira geändert hat; --write übernimmt Sprint und Lead
+jira pull [--write]                # was sich in Jira geändert hat; --write übernimmt Sprint, Lead und Labels
 jira push [files] [--all] [--write] # Epics und Tickets anlegen und aktualisieren; --resolved <file>
 jira token                         # wie man das Jira-Token erstellt und setzt
 ```
@@ -49,6 +49,16 @@ erste Zeile ist `# <Nummer>: <Titel>`.
 Tickets, oder mit `--all` alle, die im Repo neu oder geändert sind, Epics
 zuerst. Ohne Dateien und ohne `--all` schickt es nichts und endet mit 1.
 Ohne `--write` zeigt es nur, was es schicken würde.
+
+Nach Jira geht nur, was auf dem Hauptzweig liegt. Ist das Repo ein
+git-Arbeitsverzeichnis, verweigert `push` — auch der Probelauf — auf jedem
+Zweig außer `repoBranch` aus `jira.jsonc` (Vorgabe `main`):
+`Only main goes to Jira; the repo is on <branch>. Merge the change first,
+then push it from main.` Eine Datei mit nicht eingecheckten Änderungen in
+einer ihrer Sprachkopien wird mit `commit and merge it first; only what is
+on main goes to Jira` zurückgehalten, die anderen Dateien gehen weiter und
+der Push endet mit 1. `status` und `pull` laufen auf jedem Zweig. Ein
+Repo, das kein git-Arbeitsverzeichnis ist, wird nicht geprüft.
 
 - Ein neues Element bekommt seinen Jira-Schlüssel: Dateiname, Titelzeile,
   Zeile `Jira` — fehlt sie, über der Zeile `Status` eingefügt — und jeder
@@ -73,6 +83,41 @@ Ohne `--write` zeigt es nur, was es schicken würde.
 - Epics bekommen nie einen Sprint, und es wird nie ein Sprint angelegt.
   Ohne `--write` zeigt der Push ein Ticket, dessen Sprint sich ändert, mit
   `(sprint A → B)`
+- Die Labels eines Elements sind die durch Komma getrennten Namen seiner
+  Zeile `Labels`, z. B. `| Labels: | devops, next-sprint |`; Links und
+  Backticks um einen Namen zählen nicht, und eine leere Zeile, eine
+  fehlende oder ein Platzhalter heißt: keine. Ein Push macht die Labels
+  des Issues zu genau diesen plus dem Label des Repos, das immer bleibt
+  und nie in die Zeile geschrieben wird: ein Label, das die Zeile
+  verlässt, verlässt das Issue
+- Jira-Labels enthalten keine Leerzeichen: eine Datei mit einem solchen
+  Label wird abgelehnt, mit der klein geschriebenen Form mit
+  Bindestrichen, die stattdessen zu schreiben ist, z. B. `nice-to-have`
+  für `Nice to have`; die anderen Dateien gehen weiter
+- Ein in Jira gesetztes oder entferntes Label macht das Issue
+  `changed in Jira`. `pull` zeigt `labels: a, b → a, c`; `pull --write`
+  schreibt die Labels in die Zeile `Labels` jeder Sprachkopie — fehlt die
+  Zeile, wird sie unter der Zeile `Status` eingefügt — und hängt jedes
+  Label, das der Label-Katalog nicht kennt, an den Katalog jeder Sprache
+  an. Die Datei hat sich geändert, also wird sie mit `--resolved`
+  gepusht, wie nach einem übernommenen Sprint oder Lead
+- Der Label-Katalog ist `pm/<lang>/<yyyy>-Q<n>/labels.md`: eine
+  Überschrift `## <Label>` je Label, bei Bedarf mit einer Zeile
+  Beschreibung darunter. `pull --write` hängt nur `## <Label>` an, legt
+  die Datei mit dem Titel `# Labels` an, wenn sie fehlt, und entfernt nie
+  ein Label
+- Im Text, der nach Jira geht, wird ein Link, dessen Text ein
+  Issue-Schlüssel des Projekts ist, z. B.
+  `[ABC-12](../tickets/abc-12-x.md)`, zum bloßen Schlüssel `ABC-12`, den
+  Jira selbst verlinkt; jeder andere Link bleibt ein Link
+- Was nichts enthält, wird nicht geschickt: ein Abschnitt der
+  Beschreibung oder die Akzeptanzkriterien, deren Listenpunkte und
+  Absätze alle Platzhalter sind, entfallen, ebenso ein Listenpunkt, dessen
+  Unterpunkte alle Platzhalter sind, z. B. `- Anforderungen` über
+  `  - Bisher keine zugeordnet`. Eine Gruppe, die auch anderes enthält,
+  geht ganz nach Jira. Ein Platzhalter ist ein Text aus `placeholders` in
+  `jira.jsonc`, mit oder ohne Punkt am Ende, ohne Rücksicht auf Groß- und
+  Kleinschreibung. Die Dateien werden dadurch nie geändert
 - Ein fertiges Element (Status in `done`) ohne Jira-Schlüssel wird nie
   abgeglichen
 - Ein Issue, dessen Typ nicht zur Art passt, wird abgelehnt; erst in Jira
@@ -82,8 +127,11 @@ Die Einstellungen stehen in `jira.jsonc` im Wurzelordner des Repos, das
 persönliche Zugriffstoken in der Umgebungsvariable `JIRA_TOKEN`. Ohne
 Token, oder mit einem, das Jira ablehnt, gibt jeder Befehl die Anleitung
 zum Token aus. Die Schlüssel von `jira.jsonc` mit ihren Vorgaben stehen in
-der [englischen README](README.md#usage); `issueType` und
-`sections.description` aus 0.1 werden mit einem Hinweis abgelehnt.
+der [englischen README](README.md#usage), darunter `statusFields.labels`
+(Vorgabe `Labels`), die Zeile mit den Labels, `placeholders`, die Texte,
+die für „nichts" stehen, und `repoBranch` (Vorgabe `main`), der einzige
+Zweig, von dem `push` schickt; `issueType` und `sections.description` aus
+0.1 werden mit einem Hinweis abgelehnt.
 
 Die Umwandlungen lassen sich auch einzeln nutzen:
 
@@ -112,10 +160,16 @@ Ausgabe:
 - Nur die Epics und Tickets des aktuellen Quartals werden abgeglichen
 - Legt keine Sprints an; setzt ein Ticket nur in einen aktiven oder
   künftigen Sprint von `board` oder in den Sprint aus `jira.jsonc`
+- Schickt nur vom Zweig `repoBranch` und nur eingecheckte Dateien; die
+  Prüfung braucht `git` im Pfad
+- Entfernt nie ein Label aus `labels.md`
 
 ## Funktionsweise
 
 - Ein Epic oder Ticket ist ein Issue mit dem Label des Repos
+- Die verglichene Jira-Seite umfasst Zusammenfassung, Status, Bearbeiter,
+  Issue-Typ, Sprint, die Labels ohne das des Repos, die Texte und den
+  Epic-Link
 - Nach jedem Push hält die Issue-Property `pmRepo` einen Hash der Datei und
   der Jira-Seite; `status` vergleicht beide und erkennt, was sich wo
   geändert hat

@@ -6,10 +6,11 @@ Build the result list.
 
 ## Status
 
-|   Field | Value   |
-| ------: | ------- |
-| Status: | Entwurf |
-|   Lead: | Anna    |
+|   Field | Value               |
+| ------: | ------------------- |
+| Status: | Entwurf             |
+| Labels: | devops, next-sprint |
+|   Lead: | Anna                |
 
 ## Contributes to
 

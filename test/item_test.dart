@@ -159,6 +159,31 @@ void main() {
       );
     });
 
+    test('inserts the row below the row after, else as the last row', () {
+      String? put(String text) => putStatusField(
+        text,
+        'Labels',
+        'a, b',
+        section: 'Status',
+        after: 'Status',
+      );
+      expect(
+        put('## Status\n\n| Jira: | K |\n| Status: | x |\n| Lead: | A |\n'),
+        '## Status\n\n| Jira: | K |\n| Status: | x |\n| Labels: | a, b |\n'
+        '| Lead: | A |\n',
+      );
+      expect(
+        put('## Status\n\n| Jira: | K |\n| Lead: | A |\n\n## B\n'),
+        '## Status\n\n| Jira: | K |\n| Lead: | A |\n| Labels: | a, b |\n'
+        '\n## B\n',
+      );
+      expect(
+        put('## Status\n\n| Labels: | x |\n| Status: | x |\n'),
+        '## Status\n\n| Labels: | a, b |\n| Status: | x |\n',
+      );
+      expect(put('## Status\n\nnone\n'), isNull);
+    });
+
     test('ignores the rows of other sections', () {
       expect(put('## Status\n\nnone\n\n## B\n\n| Status: | x |\n'), isNull);
       expect(put('## B\n\n| A: | 1 |\n'), isNull);

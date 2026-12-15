@@ -112,6 +112,37 @@ void main() {
       expect(_repo().people, isEmpty);
     });
 
+    test('reads the label catalogue and appends what it does not know', () {
+      final repo = _repo();
+      expect(repo.labelsFile(), 'pm/de/2026-Q4/labels.md');
+      expect(repo.labelsFile('en'), 'pm/en/2026-Q4/labels.md');
+      expect(repo.labels(), ['devops', 'next-sprint']);
+      expect(repo.labels('en'), ['devops', 'next-sprint']);
+
+      expect(repo.addLabel('devops'), isFalse);
+      expect(repo.addLabel('urgent'), isTrue);
+      expect(repo.addLabel('urgent'), isFalse);
+      expect(repo.labels(), ['devops', 'next-sprint', 'urgent']);
+      expect(
+        repo.read(repo.labelsFile()),
+        endsWith('Soll in den nächsten Sprint.\n\n## urgent\n'),
+      );
+      expect(repo.labels('en'), ['devops', 'next-sprint']);
+
+      // A catalogue that does not end with a line break, and none at all
+      repo.write(repo.labelsFile('en'), '# Labels\r\n\r\n## a');
+      expect(repo.addLabel('b', 'en'), isTrue);
+      expect(
+        repo.read(repo.labelsFile('en')),
+        '# Labels\r\n\r\n## a\n\n## b\n',
+      );
+      expect(repo.labels('en'), ['a', 'b']);
+      File('${root.path}/pm/en/2026-Q4/labels.md').deleteSync();
+      expect(repo.labels('en'), isEmpty);
+      expect(repo.addLabel('c', 'en'), isTrue);
+      expect(repo.read(repo.labelsFile('en')), '# Labels\n\n## c\n');
+    });
+
     test('links files on GitHub, Azure DevOps and the web', () {
       final repo = _repo();
       const file = 'pm/de/2026-Q4/epics/a.md';

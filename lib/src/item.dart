@@ -187,16 +187,18 @@ String? setStatusField(String text, String field, String value) {
   return text.replaceFirstMapped(re, (m) => '${m[1]}$value${m[3]}');
 }
 
-/// Sets the row [field] of the status table in [text] to [value]; without
-/// such a row inserts it above the row [before], else as the first row of
-/// the table in the section [section]. `null` when that section has no
+/// Sets the row [field] of the status table in [text] to [value]. Without
+/// such a row inserts it in the table of the section [section]: below the
+/// row [after] when given, else as the last row; without [after] above the
+/// row [before], else as the first row. `null` when that section has no
 /// table.
 String? putStatusField(
   String text,
   String field,
   String value, {
   required String section,
-  required String before,
+  String? before,
+  String? after,
 }) {
   final set = setStatusField(text, field, value);
   if (set != null) return set;
@@ -210,7 +212,12 @@ String? putStatusField(
       if (_row.firstMatch(lines[i]) case final m?) (i, m[1]!),
   ];
   if (rows.isEmpty) return null;
-  final at = rows.where((r) => r.$2 == before).firstOrNull ?? rows.first;
-  lines.insert(at.$1, '| $field: | $value |');
+  final int at;
+  if (after != null) {
+    at = (rows.where((r) => r.$2 == after).firstOrNull ?? rows.last).$1 + 1;
+  } else {
+    at = (rows.where((r) => r.$2 == before).firstOrNull ?? rows.first).$1;
+  }
+  lines.insert(at, '| $field: | $value |');
   return lines.join('\n');
 }

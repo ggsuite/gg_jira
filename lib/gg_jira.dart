@@ -17,3 +17,4 @@ export 'src/jira_markup.dart';
 export 'src/jira_sync.dart';
 export 'src/jira_token_guide.dart';
 export 'src/pm_repo.dart';
+export 'src/repo_git.dart';

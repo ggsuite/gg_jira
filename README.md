@@ -35,7 +35,7 @@ dart pub add gg_jira
 
 ```bash
 jira status                        # what is new, changed or in conflict
-jira pull [--write]                # what changed in Jira; --write takes over sprint and lead
+jira pull [--write]                # what changed in Jira; --write takes over sprint, lead and labels
 jira push [files] [--all] [--write] # create and update epics and tickets; --resolved <file>
 jira token                         # how to create and set the Jira token
 ```
@@ -48,6 +48,16 @@ Their first line is `# <number>: <title>`.
 with `--all` every one that is new or changed in the repo, epics first.
 Without files and without `--all` it sends nothing and exits with 1.
 Without `--write` it only shows what it would send.
+
+Only what is on the main branch goes to Jira. When the repo is a git work
+tree, `push` — the dry run too — refuses on any branch but `repoBranch` of
+`jira.jsonc` (default `main`):
+`Only main goes to Jira; the repo is on <branch>. Merge the change first,
+then push it from main.` A file with uncommitted changes in one of its
+language copies is held back with `commit and merge it first; only what is
+on main goes to Jira`, the other files go on and the push exits with 1.
+`status` and `pull` run on every branch. A repo that is no git work tree is
+not checked.
 
 - A new item gets its Jira key: file name, title line, row `Jira` — added
   above the row `Status` when missing — and every link in the current
@@ -70,6 +80,35 @@ Without `--write` it only shows what it would send.
 - Epics never get a sprint, and no sprint is ever created. Without
   `--write` the push shows a ticket whose sprint changes as
   `(sprint A → B)`
+- The labels of an item are the comma-separated names of its row `Labels`,
+  e.g. `| Labels: | devops, next-sprint |`; links and backticks around a
+  name do not count, and an empty row, a missing one or a placeholder
+  means none. A push makes the labels of the issue exactly these plus the
+  label of the repo, which is always kept and never written into the row:
+  a label that left the row leaves the issue
+- Jira labels hold no whitespace: a file with such a label is refused with
+  the hyphenated lower-case form to write instead, e.g. `nice-to-have`
+  for `Nice to have`; the other files go on
+- A label set or removed in Jira makes the issue `changed in Jira`. `pull`
+  shows `labels: a, b → a, c`; `pull --write` writes the labels into the
+  row `Labels` of every language copy — a missing row is added below the
+  row `Status` — and appends every label the label catalogue does not
+  know to the catalogue of every language. The file changed, so it is
+  pushed with `--resolved`, as after a sprint or lead taken over
+- The label catalogue is `pm/<lang>/<yyyy>-Q<n>/labels.md`: one heading
+  `## <label>` per label, with a line of description below when wanted.
+  `pull --write` only ever appends `## <label>` to it, creates it with
+  the title `# Labels` when it is missing and never removes a label
+- In the text sent to Jira a link whose text is an issue key of the
+  project, e.g. `[ABC-12](../tickets/abc-12-x.md)`, becomes the plain key
+  `ABC-12`, which Jira links itself; every other link stays a link
+- What holds nothing is not sent: a section of the description, or the
+  acceptance criteria, whose list items and paragraphs are all
+  placeholders is left out, and so is a list item whose sub-items are all
+  placeholders, e.g. `- Requirements` above `  - None assigned yet`. A
+  group that also holds something else is sent whole. A placeholder is a
+  text of `placeholders` in `jira.jsonc`, with or without a trailing
+  period, in any case. The files are never changed by this
 - A finished item (status in `done`) without Jira key is never synced
 - An issue whose type does not fit the kind is refused; move it to the
   right type in Jira first
@@ -84,6 +123,7 @@ or with one Jira rejects, every command prints the token guide.
   "project": "ABC",
   "label": "my_pm",
   "repoUrl": "https://github.com/example/my_pm",
+  "repoBranch": "main", // the default: the only branch push sends from
   "sprint": 4711, // the sprint of tickets in no active or future sprint
   "board": 313, // the agile board whose sprints tickets may name
   "issueTypes": { "epic": "Epic", "ticket": "Story" }, // the defaults
@@ -109,6 +149,31 @@ or with one Jira rejects, every command prints the token guide.
       "Questions",
     ],
   },
+  "statusFields": {
+    "jira": "Jira",
+    "status": "Status",
+    "sprint": "Sprint",
+    "lead": "Lead",
+    "estimate": "Estimate",
+    "labels": "Labels", // the row with the labels of the item
+  }, // the defaults
+  // What stands for "nothing" in a section; the default
+  "placeholders": [
+    "Bisher keine zugeordnet",
+    "Bisher nichts benannt",
+    "Bisher keine",
+    "Kein Epic",
+    "Keine",
+    "None assigned yet",
+    "None assigned so far",
+    "Nothing named yet",
+    "No epic",
+    "None",
+    "offen",
+    "open",
+    "-",
+    "n. n.",
+  ],
 }
 ```
 
@@ -141,10 +206,16 @@ It prints:
 - Only the epics and tickets of the current quarter are synced
 - Creates no sprints; moves a ticket only into an active or future sprint
   of `board`, or into the sprint of `jira.jsonc`
+- Sends only from the branch `repoBranch` and only committed files; the
+  check needs `git` on the path
+- Never removes a label from `labels.md`
 
 ## How it works
 
 - An epic or ticket is one issue that carries the label of the repo
+- The Jira side that is compared holds summary, status, assignee, issue
+  type, sprint, the labels without the one of the repo, the texts and the
+  epic link
 - After each push the issue property `pmRepo` keeps a hash of the file and
   of the Jira side; `status` compares both to tell what changed where
 - Every request goes through `package:http`, with one connection per
