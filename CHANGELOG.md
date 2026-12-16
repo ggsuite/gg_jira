@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.5 - 2026-12-16
 
 ### Added
 
@@ -20,9 +20,6 @@ no longer `changed in Jira` for a user of another language
 - An issue synced up to 0.3.4 stays in sync: its `jiraHash` of the old
 shape is still accepted, and the next push writes the new one
 - Tell Jira statuses apart by their id
-
-Jira translates status names per user; a path in statuses may name ids
-The snapshot holds the status and type id; older snapshots stay valid
 
 ### Fixed
 
