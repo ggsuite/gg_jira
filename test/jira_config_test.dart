@@ -36,6 +36,7 @@ void main() {
       expect(c.language, isNull);
       expect(c.sprint, isNull);
       expect(c.board, isNull);
+      expect(c.backlog, ['Backlog']);
       expect(c.acceptanceCriteriaField, isNull);
       expect(c.epicNameField, isNull);
       expect(c.epicLinkField, isNull);
@@ -77,6 +78,7 @@ void main() {
         'language': 'en',
         'sprint': 42,
         'board': 313,
+        'backlog': ['Später', 'Icebox'],
         'repoBranch': 'dev',
         'fields': {
           'estimate': 'customfield_3',
@@ -103,6 +105,7 @@ void main() {
       expect(c.language, 'en');
       expect(c.sprint, 42);
       expect(c.board, 313);
+      expect(c.backlog, ['Später', 'Icebox']);
       expect(c.repoBranch, 'dev');
       expect(c.estimateField, 'customfield_3');
       expect(c.epicNameField, 'customfield_4');

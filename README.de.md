@@ -91,12 +91,23 @@ einen Vorgang ablehnt, wird weggelassen und genannt.
   `sprint` aus `jira.jsonc`. Ein geschlossener oder unbekannter Sprint wird
   gemeldet, nie angelegt; ohne `board` meldet der Push, dass ein Sprint
   genannt, aber nicht gesendet wird
+- Ein Ticket, dessen Zeile `Sprint` `Backlog` nennt — ohne Rücksicht auf
+  Groß- und Kleinschreibung, der Teil vor dem ersten Komma —, ist in
+  keinem Sprint: Der Push sucht keinen Sprint, setzt es nie in `sprint`
+  aus `jira.jsonc` und nimmt das Issue aus einem aktiven oder künftigen
+  Sprint heraus, in dem es steckt, mit dem Hinweis
+  `moved to the backlog`. `backlog` in `jira.jsonc` nennt die Wörter, die
+  für das Backlog stehen, Vorgabe `Backlog`
 - Ein fertiges Ticket (Status in `done`) kommt nicht in `sprint` aus
   `jira.jsonc`; ein Sprint, den seine Zeile nennt, wird weiterhin gesetzt,
   wenn er aktiv oder künftig ist
 - Epics bekommen nie einen Sprint, und es wird nie ein Sprint angelegt.
   Ohne `--write` zeigt der Push ein Ticket, dessen Sprint sich ändert, mit
-  `(sprint A → B)`
+  `(sprint A → B)`, und eines, das er aus seinem Sprint nähme, mit
+  `(sprint A → Backlog)`
+- Ein Issue, das in Jira aus seinem Sprint genommen wurde, ist
+  `changed in Jira`: `pull --write` schreibt `Backlog`, das erste Wort aus
+  `backlog`, in die Zeile `Sprint` eines Tickets, das einen Sprint nennt
 - Die Labels eines Elements sind die durch Komma getrennten Namen seiner
   Zeile `Labels`, z. B. `| Labels: | devops, next-sprint |`; Links und
   Backticks um einen Namen zählen nicht, und eine leere Zeile, eine
@@ -145,7 +156,8 @@ Token, oder mit einem, das Jira ablehnt, gibt jeder Befehl die Anleitung
 zum Token aus. Die Schlüssel von `jira.jsonc` mit ihren Vorgaben stehen in
 der [englischen README](README.md#usage), darunter `statusFields.labels`
 (Vorgabe `Labels`), die Zeile mit den Labels, `placeholders`, die Texte,
-die für „nichts" stehen, und `repoBranch` (Vorgabe `main`), der einzige
+die für „nichts" stehen, `backlog` (Vorgabe `["Backlog"]`), die Wörter
+der Zeile `Sprint`, die „in keinem Sprint" bedeuten, und `repoBranch` (Vorgabe `main`), der einzige
 Zweig, von dem `push` schickt; `issueType` und `sections.description` aus
 0.1 werden mit einem Hinweis abgelehnt.
 
@@ -175,7 +187,8 @@ Ausgabe:
 - Nur Jira Data Center und Server; Jira Cloud braucht eine andere Art Token
 - Nur die Epics und Tickets des aktuellen Quartals werden abgeglichen
 - Legt keine Sprints an; setzt ein Ticket nur in einen aktiven oder
-  künftigen Sprint von `board` oder in den Sprint aus `jira.jsonc`
+  künftigen Sprint von `board`, in den Sprint aus `jira.jsonc` oder aus
+  seinem Sprint ins Backlog
 - Schickt nur vom Zweig `repoBranch` und nur eingecheckte Dateien; die
   Prüfung braucht `git` im Pfad
 - Entfernt nie ein Label aus `labels.md`

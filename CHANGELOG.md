@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.4 - 2026-12-16
+
+### Added
+
+- A ticket may name the backlog as its sprint: `Backlog` in the row
+`Sprint`, in any case, puts it into no sprint — no sprint is looked up,
+it never goes into `sprint` of `jira.jsonc`, and the push takes its
+issue out of an active or future sprint (`moved to the backlog`); the
+dry run shows `(sprint A → Backlog)`
+- New key `backlog` in `jira.jsonc`: the words that mean the backlog, by
+default `["Backlog"]`
+- `pull --write` writes `Backlog` into the row `Sprint` of a ticket that
+names a sprint when Jira took its issue out of every sprint
+
+### Changed
+
+- Let a ticket name the backlog as its sprint
+
 ## 0.3.3 - 2026-12-16
 
 - Breaking: finished epics and tickets without Jira key are synced too:

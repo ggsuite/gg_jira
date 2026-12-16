@@ -726,6 +726,252 @@ void main() {
       });
     });
 
+    group('a ticket that names the backlog', () {
+      Future<String> push({bool resolved = false}) async {
+        final (code, out) = await _run([
+          'push',
+          if (resolved) '--resolved',
+          _listNew,
+          '--write',
+        ]);
+        expect(code, 0, reason: out);
+        return out;
+      }
+
+      /// Sends everything, so ABC-11 is in the sprint of jira.jsonc.
+      Future<void> pushAll() async {
+        await _run(['push', '--all', '--write']);
+        expect(_sprintOf('ABC-11'), '42');
+        jira.requests.clear();
+        jira.sprintPuts.clear();
+      }
+
+      test('is created in no sprint, without a look at the board', () async {
+        _setSprintRow(_list, 'Backlog');
+        final (_, dry) = await _run(['push', '--all']);
+        expect(dry, contains('ticket  003        $_list\n'));
+
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 0, reason: out);
+        expect(out, contains('✓ created ABC-11 ticket $_listNew\n'));
+        expect(jira.fields('ABC-11')['customfield_200'], isNull);
+        // The other new ticket still goes into the sprint of jira.jsonc
+        expect(jira.sprintPuts, ['ABC-13 42']);
+        expect(jira.sprintClears, isEmpty);
+        expect(_boardReads(), 0);
+        expect(
+          jira.created.map((f) => f.keys),
+          everyElement(isNot(contains('customfield_200'))),
+        );
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
+      });
+
+      test('is taken out of the sprint of jira.jsonc', () async {
+        await pushAll();
+        _setSprintRow(_listNew, 'Backlog');
+        final (_, dry) = await _run(['push', _listNew]);
+        expect(dry, contains('$_listNew (sprint MM → Backlog)'));
+        expect(jira.sprintClears, isEmpty);
+
+        expect(
+          await push(),
+          '✓ updated ABC-11 ticket $_listNew (moved to the backlog)',
+        );
+        expect(jira.fields('ABC-11')['customfield_200'], isNull);
+        expect(jira.sprintClears, ['ABC-11']);
+        expect(jira.sprintPuts, isEmpty);
+        expect(_boardReads(), 0);
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
+
+        // In no sprint now: a further push sends no sprint and notes none
+        _touchTicket(_listNew);
+        final (_, dry2) = await _run(['push', _listNew]);
+        expect(dry2, isNot(contains('(sprint')));
+        expect(await push(), '✓ updated ABC-11 ticket $_listNew');
+        expect(jira.sprintClears, ['ABC-11']);
+        expect(jira.sprintPuts, isEmpty);
+      });
+
+      test('is taken out of an active sprint, as an object too', () async {
+        await pushAll();
+        jira.fields('ABC-11')['customfield_200'] = [
+          {'id': 30, 'name': 'Sprint ABC-2026-45/46', 'state': 'closed'},
+          {'id': 50, 'name': 'Sprint ABC-2026-49/50', 'state': 'active'},
+        ];
+        _setSprintRow(_listNew, 'Backlog');
+        final (_, dry) = await _run(['push', '--resolved', _listNew]);
+        expect(dry, contains('$_listNew (sprint ABC-2026-49/50 → Backlog)'));
+        expect(await push(resolved: true), contains('(moved to the backlog)'));
+        expect(jira.sprintClears, ['ABC-11']);
+      });
+
+      test('stays out of the sprint of jira.jsonc when its sprint is '
+          'closed', () async {
+        await pushAll();
+        jira.setSprint('ABC-11', 30, 'Sprint ABC-2026-45/46', state: 'CLOSED');
+        _setSprintRow(_listNew, 'Backlog');
+        final (_, dry) = await _run(['push', '--resolved', _listNew]);
+        expect(dry, isNot(contains('(sprint')));
+        expect(await push(resolved: true), '✓ updated ABC-11 ticket $_listNew');
+        expect(_sprintOf('ABC-11'), '30');
+        expect(jira.sprintClears, isEmpty);
+        expect(jira.sprintPuts, isEmpty);
+      });
+
+      test('in any case, also with more after a comma', () async {
+        await pushAll();
+        _setSprintRow(_listNew, 'backlog');
+        final (_, dry) = await _run(['push', _listNew]);
+        expect(dry, contains('$_listNew (sprint MM → backlog)'));
+        expect(await push(), contains('(moved to the backlog)'));
+        expect(jira.sprintClears, ['ABC-11']);
+
+        jira.setSprint('ABC-11', 51, 'Sprint ABC-2026-51/52');
+        _setSprintRow(_listNew, '[BACKLOG](https://x.example), Primärstory');
+        expect(await push(resolved: true), contains('(moved to the backlog)'));
+        expect(jira.sprintClears, ['ABC-11', 'ABC-11']);
+        expect(jira.fields('ABC-11')['customfield_200'], isNull);
+        expect(jira.sprintPuts, isEmpty);
+        expect(_boardReads(), 0);
+      });
+
+      test('by the words of jira.jsonc', () async {
+        final config = File('${repo.path}/jira.jsonc');
+        config.writeAsStringSync(
+          config.readAsStringSync().replaceFirst(
+            '"board": 313,',
+            '"board": 313, "backlog": ["Später", "Icebox"],',
+          ),
+        );
+        await pushAll();
+
+        // The default word is a sprint name like any other now
+        _setSprintRow(_listNew, 'Backlog');
+        expect(
+          await push(),
+          contains('(sprint "Backlog" does not exist in Jira; no sprint'),
+        );
+        expect(_sprintOf('ABC-11'), '42');
+        expect(jira.sprintClears, isEmpty);
+
+        _setSprintRow(_listNew, 'icebox');
+        expect(await push(), contains('(moved to the backlog)'));
+        expect(jira.sprintClears, ['ABC-11']);
+
+        // pull --write takes the first word
+        _setSprintRow(_listNew, 'MM');
+        expect(await push(), contains('(sprint MM set)'));
+        jira.fields('ABC-11')['customfield_200'] = null;
+        final (_, pull) = await _run(['pull', '--write']);
+        expect(pull, contains('✓ took over sprint into 1 file(s)'));
+        expect(_read('$_deT/$_listNew'), matches(_field('Sprint', 'Später')));
+      });
+
+      test('is not found without any word in jira.jsonc', () async {
+        final config = File('${repo.path}/jira.jsonc');
+        config.writeAsStringSync(
+          config.readAsStringSync().replaceFirst(
+            '"board": 313,',
+            '"board": 313, "backlog": [],',
+          ),
+        );
+        await pushAll();
+        _setSprintRow(_listNew, 'MM');
+        await push();
+        jira.fields('ABC-11')['customfield_200'] = null;
+        final (_, pull) = await _run(['pull', '--write']);
+        expect(pull, contains('sprint: MM → —'));
+        expect(pull, isNot(contains('took over')));
+        expect(_read('$_deT/$_listNew'), matches(_field('Sprint', 'MM')));
+      });
+
+      test('when Jira took its issue out of the sprint: pull --write '
+          'writes Backlog', () async {
+        await pushAll();
+        _setSprintRow(_listNew, 'MM, Primärstory');
+        expect(await push(), isNot(contains('sprint')));
+        jira.fields('ABC-11')['customfield_200'] = null;
+
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'changed in Jira\s+ticket\s+ABC-11')));
+        final (_, shown) = await _run(['pull']);
+        expect(shown, contains('sprint: MM → —'));
+        expect(_read('$_deT/$_listNew'), isNot(contains('Backlog')));
+
+        final (_, pull) = await _run(['pull', '--write']);
+        expect(pull, contains('sprint: MM → —'));
+        expect(pull, contains('✓ took over sprint into 1 file(s)'));
+        expect(
+          _read('$_deT/$_listNew'),
+          matches(_field('Sprint', 'Backlog, Primärstory')),
+        );
+
+        // Pushed back, it stays in no sprint
+        expect(await push(resolved: true), '✓ updated ABC-11 ticket $_listNew');
+        expect(jira.fields('ABC-11')['customfield_200'], isNull);
+        expect(jira.sprintPuts, isEmpty);
+        expect(jira.sprintClears, isEmpty);
+        final (_, status2) = await _run(['status']);
+        expect(status2, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
+      });
+
+      test('a ticket without a sprint keeps its row when Jira took its '
+          'issue out', () async {
+        await pushAll();
+        jira.fields('ABC-11')['customfield_200'] = null;
+        final (_, pull) = await _run(['pull', '--write']);
+        expect(pull, contains('sprint: MM → —'));
+        expect(pull, isNot(contains('took over')));
+        expect(_read('$_deT/$_listNew'), isNot(contains('Backlog')));
+      });
+
+      test('a sprint Jira gives it later comes into the row', () async {
+        await pushAll();
+        _setSprintRow(_listNew, 'Backlog');
+        expect(await push(), contains('(moved to the backlog)'));
+        jira.setSprint('ABC-11', 51, 'Sprint ABC-2026-51/52');
+
+        final (_, pull) = await _run(['pull', '--write']);
+        expect(pull, contains('sprint: — → ABC-2026-51/52'));
+        expect(
+          _read('$_deT/$_listNew'),
+          matches(_field('Sprint', 'ABC-2026-51/52')),
+        );
+        expect(await push(resolved: true), isNot(contains('sprint')));
+        expect(_sprintOf('ABC-11'), '51');
+        expect(jira.sprintClears, ['ABC-11']);
+      });
+
+      test('an epic that names it gets no sprint and loses none', () async {
+        await pushAll();
+        jira.setSprint('ABC-10', 50, 'Sprint ABC-2026-49/50', state: 'ACTIVE');
+        final file = File('${repo.path}/$_de/$_annaNew');
+        file.writeAsStringSync(
+          setStatusField(file.readAsStringSync(), 'Sprint', 'Backlog')!,
+        );
+        final (_, dry) = await _run(['push', '--resolved', _annaNew]);
+        expect(dry, isNot(contains('(sprint')));
+        final (code, out) = await _run([
+          'push',
+          '--resolved',
+          _annaNew,
+          '--write',
+        ]);
+        expect(code, 0, reason: out);
+        expect(out, '✓ updated ABC-10 epic $_annaNew');
+        expect(_sprintOf('ABC-10'), '50');
+        expect(jira.sprintClears, isEmpty);
+
+        // Out of its sprint in Jira: the row of an epic is left alone
+        jira.fields('ABC-10')['customfield_200'] = null;
+        final (_, pull) = await _run(['pull', '--write']);
+        expect(pull, contains('sprint: ABC-2026-49/50 → —'));
+        expect(pull, isNot(contains('took over')));
+      });
+    });
+
     test('a ticket whose epic has no Jira key gets no epic link', () async {
       final (code, out) = await _run(['push', _list, '--write']);
       expect(code, 0, reason: out);

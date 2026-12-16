@@ -9,4 +9,4 @@
 // coverage:ignore-file
 
 /// The version of the `gg_jira` package.
-const String ggJiraVersion = '0.3.3';
+const String ggJiraVersion = '0.3.4';
