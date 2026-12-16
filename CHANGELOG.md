@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 - 2026-12-16
 
 ### Added
 
@@ -17,9 +17,6 @@ names a sprint when Jira took its issue out of every sprint
 ### Changed
 
 - Let a ticket name the backlog as its sprint
-
-Backlog in the row Sprint puts the ticket into no sprint
-New key backlog in jira.jsonc
 
 ## 0.3.3 - 2026-12-16
 
