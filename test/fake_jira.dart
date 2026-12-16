@@ -50,6 +50,9 @@ class FakeJira {
   /// The issue and sprint id of each issue put into a sprint, in order.
   final sprintPuts = <String>[];
 
+  /// The issues taken out of their sprints, in order.
+  final sprintClears = <String>[];
+
   /// How many sprints a page of the sprint listing holds at most.
   var sprintPageSize = 2;
   var _next = 10;
@@ -226,6 +229,9 @@ class FakeJira {
             state: (s['state'] as String).toUpperCase(),
           );
           continue;
+        }
+        if (e.key == 'customfield_200' && e.value == null) {
+          sprintClears.add(key);
         }
         fields(key)[e.key as String] = e.key == 'assignee' && e.value != null
             ? {'name': (e.value as Map)['name']}

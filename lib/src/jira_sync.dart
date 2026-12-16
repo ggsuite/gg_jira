@@ -580,9 +580,16 @@ class JiraSync {
   }
 
   /// ` (sprint A → B)` when the ticket of [e] names another sprint than
-  /// its issue is in, else empty.
+  /// its issue is in, else empty; B is the backlog when it names that and
+  /// its issue is in an active or future sprint A.
   String _sprintChange(JiraEntry e) {
     final name = e.kind == ItemKind.ticket ? _repoSprint(e.item!) : null;
+    if (_isBacklog(name)) {
+      final open = e.issue == null
+          ? const <JiraJson>[]
+          : sprintsOf(e.issue!).where(_isOpen);
+      return open.isEmpty ? '' : ' (sprint ${_sprintName(open.last)} → $name)';
+    }
     final now = _sprintName(e.snapshot?['sprint']);
     if (name == null ||
         name.replaceFirst(_sprintPrefix, '').toLowerCase() ==
@@ -667,7 +674,9 @@ class JiraSync {
   /// Puts the ticket [item] into the sprint its row Sprint names when that
   /// sprint is active or future on the board of jira.jsonc; else, when the
   /// issue is in no active or future sprint, into the sprint of
-  /// jira.jsonc. Creates no sprint. Returns notes.
+  /// jira.jsonc. A ticket that names the backlog goes into none, and is
+  /// taken out of an active or future one. Creates no sprint. Returns
+  /// notes.
   Future<List<String>> _putSprint(PlanItem item, String key) async {
     final field = config.sprintField;
     if (item.kind != ItemKind.ticket || field == null) return const [];
@@ -677,6 +686,11 @@ class JiraSync {
     final open = sprintsOf((await jira.issue(key))!).where(_isOpen).toList();
     final notes = <String>[];
     final name = _repoSprint(item);
+    if (_isBacklog(name)) {
+      if (open.isEmpty) return const [];
+      await put(null);
+      return const ['moved to the backlog'];
+    }
     final board = config.board;
     if (name != null && board == null) {
       notes.add('set "board" in jira.jsonc to plan by sprint name');
@@ -728,6 +742,12 @@ class JiraSync {
   /// `null` when it names none.
   String? _repoSprint(PlanItem item) =>
       _cell(item.status[config.sprintRow], beforeComma: true);
+
+  /// Whether [sprint], as [_repoSprint] gives it, is one of the words of
+  /// jira.jsonc for the backlog, in any case.
+  bool _isBacklog(String? sprint) =>
+      sprint != null &&
+      config.backlog.any((w) => w.toLowerCase() == sprint.toLowerCase());
 
   // ...........................................................................
   /// The Jira key of the epic the ticket [item] contributes to; `null`
@@ -915,10 +935,14 @@ class JiraSync {
 
   // ...........................................................................
   /// Takes over sprint, lead and labels from Jira into every language
-  /// copy, and appends the labels no label catalogue knows to it.
+  /// copy, and appends the labels no label catalogue knows to it. A
+  /// ticket that names a sprint and whose issue is in none any more gets
+  /// the first word of jira.jsonc for the backlog.
   void _takeOver(JiraEntry e, List<String> changes, Map<String, String> leads) {
     final s = e.snapshot!;
-    final sprint = changes.contains('sprint') ? _sprintName(s['sprint']) : null;
+    final sprint = changes.contains('sprint')
+        ? _sprintName(s['sprint']) ?? _backlogFor(e)
+        : null;
     final lead = changes.contains('assignee') ? leads[s['assignee']] : null;
     final labels = changes.contains('labels')
         ? (s['labels'] as List<dynamic>).cast<String>()
@@ -983,6 +1007,14 @@ class JiraSync {
       }
       if (added) ggLog('  ✓ added label $label to labels.md');
     }
+  }
+
+  // ...........................................................................
+  /// The word for the backlog when the ticket of [e] names a sprint and
+  /// its issue is in none any more, else `null`.
+  String? _backlogFor(JiraEntry e) {
+    final name = e.kind == ItemKind.ticket ? _repoSprint(e.item!) : null;
+    return name == null || _isBacklog(name) ? null : config.backlog.firstOrNull;
   }
 
   // ...........................................................................

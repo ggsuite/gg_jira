@@ -27,6 +27,7 @@ class JiraConfig {
     this.language,
     this.sprint,
     this.board,
+    this.backlog = const ['Backlog'],
     this.repoBranch = 'main',
     this.acceptanceCriteriaField,
     this.sprintField,
@@ -119,6 +120,7 @@ class JiraConfig {
       language: json['language'] as String?,
       sprint: json['sprint'],
       board: json['board'],
+      backlog: _strings(json['backlog']) ?? d.backlog,
       repoBranch: json['repoBranch'] as String? ?? d.repoBranch,
       acceptanceCriteriaField: fields['acceptanceCriteria'] as String?,
       sprintField: fields['sprint'] as String?,
@@ -206,6 +208,12 @@ class JiraConfig {
   /// ticket that names one of its active or future sprints goes into it.
   /// `null`: the sprint a ticket names is not sent.
   final Object? board;
+
+  /// The words that mean "no sprint": a ticket whose row Sprint says one
+  /// of them, in any case, goes into no sprint and is taken out of an
+  /// active or future one. The first is written when Jira took an issue
+  /// out of its sprint.
+  final List<String> backlog;
 
   /// The branch the links in Jira lead to.
   final String repoBranch;

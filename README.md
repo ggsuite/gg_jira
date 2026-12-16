@@ -87,12 +87,22 @@ changes`. A field Jira refuses for an issue is left out and named.
   active or future sprint, else it goes into `sprint` of `jira.jsonc`, on
   every push. A closed or unknown sprint is noted, never created; without
   `board` the push notes that a sprint is named but not sent
+- A ticket whose row `Sprint` says `Backlog` — in any case, the part
+  before the first comma — is in no sprint: the push looks up no sprint,
+  never puts it into `sprint` of `jira.jsonc`, and takes the issue out of
+  an active or future sprint it is in, with the note
+  `moved to the backlog`. `backlog` of `jira.jsonc` lists the words that
+  mean the backlog, by default `Backlog`
 - A finished ticket (status in `done`) does not go into `sprint` of
   `jira.jsonc`; a sprint its row names is still set when it is active or
   future
 - Epics never get a sprint, and no sprint is ever created. Without
   `--write` the push shows a ticket whose sprint changes as
-  `(sprint A → B)`
+  `(sprint A → B)`, and one it would take out of its sprint as
+  `(sprint A → Backlog)`
+- An issue taken out of its sprint in Jira is `changed in Jira`:
+  `pull --write` writes `Backlog`, the first word of `backlog`, into the
+  row `Sprint` of a ticket that names a sprint
 - The labels of an item are the comma-separated names of its row `Labels`,
   e.g. `| Labels: | devops, next-sprint |`; links and backticks around a
   name do not count, and an empty row, a missing one or a placeholder
@@ -141,6 +151,8 @@ or with one Jira rejects, every command prints the token guide.
   "repoBranch": "main", // the default: the only branch push sends from
   "sprint": 4711, // the sprint of tickets in no active or future sprint
   "board": 313, // the agile board whose sprints tickets may name
+  // The words in the row Sprint that mean "in no sprint"; the default
+  "backlog": ["Backlog"],
   "issueTypes": { "epic": "Epic", "ticket": "Story" }, // the defaults
   // The status values of a finished item (the default): `closed` once
   // its issue is, and a finished ticket goes into no fallback sprint
@@ -222,7 +234,8 @@ It prints:
 - Jira Data Center and Server only; Jira Cloud needs another kind of token
 - Only the epics and tickets of the current quarter are synced
 - Creates no sprints; moves a ticket only into an active or future sprint
-  of `board`, or into the sprint of `jira.jsonc`
+  of `board`, into the sprint of `jira.jsonc`, or out of its sprint into
+  the backlog
 - Sends only from the branch `repoBranch` and only committed files; the
   check needs `git` on the path
 - Never removes a label from `labels.md`
