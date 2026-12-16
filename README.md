@@ -62,6 +62,9 @@ not checked.
 An epic or ticket that is done in the repo, its status is in `done`, and
 has reached the last Jira status of its path in `statuses`, is `closed`:
 it has left the sync, `pull` does not list it and `push` does not send it.
+One that is done in the repo and has no Jira key yet is `new in repo` like
+any other: the push creates it, moves it to that last status, and it is
+`closed` from then on.
 The push that closes an issue does not fail when the workflow makes the
 closed issue read-only; it notes `closed in Jira; it takes no further
 changes`. A field Jira refuses for an issue is left out and named.
@@ -84,6 +87,9 @@ changes`. A field Jira refuses for an issue is left out and named.
   active or future sprint, else it goes into `sprint` of `jira.jsonc`, on
   every push. A closed or unknown sprint is noted, never created; without
   `board` the push notes that a sprint is named but not sent
+- A finished ticket (status in `done`) does not go into `sprint` of
+  `jira.jsonc`; a sprint its row names is still set when it is active or
+  future
 - Epics never get a sprint, and no sprint is ever created. Without
   `--write` the push shows a ticket whose sprint changes as
   `(sprint A → B)`
@@ -116,7 +122,9 @@ changes`. A field Jira refuses for an issue is left out and named.
   group that also holds something else is sent whole. A placeholder is a
   text of `placeholders` in `jira.jsonc`, with or without a trailing
   period, in any case. The files are never changed by this
-- A finished item (status in `done`) without Jira key is never synced
+- A finished item (status in `done`) without Jira key is synced like any
+  other new one: the push creates its issue, sets its fields and its link
+  and moves it along `statuses` to its last status, which closes it
 - An issue whose type does not fit the kind is refused; move it to the
   right type in Jira first
 
@@ -134,7 +142,9 @@ or with one Jira rejects, every command prints the token guide.
   "sprint": 4711, // the sprint of tickets in no active or future sprint
   "board": 313, // the agile board whose sprints tickets may name
   "issueTypes": { "epic": "Epic", "ticket": "Story" }, // the defaults
-  "done": ["done", "Done"], // the default
+  // The status values of a finished item (the default): `closed` once
+  // its issue is, and a finished ticket goes into no fallback sprint
+  "done": ["done", "Done"],
   "fields": {
     "acceptanceCriteria": "customfield_100",
     "sprint": "customfield_200",

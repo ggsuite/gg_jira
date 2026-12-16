@@ -237,8 +237,7 @@ class JiraSync {
       if (!entries.any((e) => e.item?.basename == n)) {
         throw JiraException(
           '$n is no epic of ${repo.dir(ItemKind.epic)} and no ticket of '
-          '${repo.dir(ItemKind.ticket)}; a finished one without Jira key is '
-          'not synced.',
+          '${repo.dir(ItemKind.ticket)}.',
         );
       }
     }
@@ -314,13 +313,9 @@ class JiraSync {
 
   // ...........................................................................
   /// Compares every epic and ticket of the repo with its issue, and lists
-  /// the issues with the label of the repo that have no file. A finished
-  /// item without Jira key is left out.
+  /// the issues with the label of the repo that have no file.
   Future<List<JiraEntry>> compare() async {
-    final items = repo
-        .items(warn: ggLog)
-        .where((i) => i.key != null || !_isDone(i))
-        .toList();
+    final items = repo.items(warn: ggLog);
     final byKey = {for (final i in await jira.labelled()) i['key']: i};
     // A few items at once, not one after the other, nor all at once
     final result = <JiraEntry>[];
@@ -703,7 +698,8 @@ class JiraSync {
       }
     }
     final sprint = config.sprint;
-    if (open.isNotEmpty || sprint == null) return notes;
+    // A finished ticket is not planned into the sprint the team plans from
+    if (open.isNotEmpty || sprint == null || _isDone(item)) return notes;
     await put(sprint);
     return [...notes, 'sprint $sprint set'];
   }

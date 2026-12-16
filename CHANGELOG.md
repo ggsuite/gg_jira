@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: finished epics and tickets without Jira key are synced too:
+the push creates them and closes them in Jira; a finished ticket goes
+into no fallback sprint
+
+### Changed
+
+- Sync finished epics and tickets too
+
+A finished file without Jira key is created and closed in Jira
+A finished ticket goes into no fallback sprint
+
 ## 0.3.2 - 2026-12-15
 
 - An epic or ticket that is done in the repo and closed in Jira is

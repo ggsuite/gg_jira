@@ -63,7 +63,10 @@ Repo, das kein git-Arbeitsverzeichnis ist, wird nicht geprüft.
 Ein Epic oder Ticket, das im Repo fertig ist, sein Status steht in `done`,
 und in Jira den letzten Status seines Wegs aus `statuses` erreicht hat, ist
 `closed`: Es hat den Sync verlassen, `pull` listet es nicht und `push`
-überträgt es nicht. Der Push, der einen Vorgang schließt, scheitert nicht
+überträgt es nicht. Eines, das im Repo fertig ist und noch keinen
+Jira-Schlüssel hat, ist `new in repo` wie jedes andere: Der Push legt es
+an, schiebt es auf diesen letzten Status, und von da an ist es `closed`.
+Der Push, der einen Vorgang schließt, scheitert nicht
 daran, dass der Workflow den geschlossenen Vorgang schreibschützt; er merkt
 `closed in Jira; it takes no further changes` an. Ein Feld, das Jira für
 einen Vorgang ablehnt, wird weggelassen und genannt.
@@ -88,6 +91,9 @@ einen Vorgang ablehnt, wird weggelassen und genannt.
   `sprint` aus `jira.jsonc`. Ein geschlossener oder unbekannter Sprint wird
   gemeldet, nie angelegt; ohne `board` meldet der Push, dass ein Sprint
   genannt, aber nicht gesendet wird
+- Ein fertiges Ticket (Status in `done`) kommt nicht in `sprint` aus
+  `jira.jsonc`; ein Sprint, den seine Zeile nennt, wird weiterhin gesetzt,
+  wenn er aktiv oder künftig ist
 - Epics bekommen nie einen Sprint, und es wird nie ein Sprint angelegt.
   Ohne `--write` zeigt der Push ein Ticket, dessen Sprint sich ändert, mit
   `(sprint A → B)`
@@ -126,8 +132,10 @@ einen Vorgang ablehnt, wird weggelassen und genannt.
   geht ganz nach Jira. Ein Platzhalter ist ein Text aus `placeholders` in
   `jira.jsonc`, mit oder ohne Punkt am Ende, ohne Rücksicht auf Groß- und
   Kleinschreibung. Die Dateien werden dadurch nie geändert
-- Ein fertiges Element (Status in `done`) ohne Jira-Schlüssel wird nie
-  abgeglichen
+- Ein fertiges Element (Status in `done`) ohne Jira-Schlüssel wird wie
+  jedes andere neue abgeglichen: Der Push legt den Vorgang an, setzt
+  Felder und Link und schiebt ihn entlang `statuses` auf seinen letzten
+  Status, was ihn schließt
 - Ein Issue, dessen Typ nicht zur Art passt, wird abgelehnt; erst in Jira
   auf den richtigen Typ verschieben
 

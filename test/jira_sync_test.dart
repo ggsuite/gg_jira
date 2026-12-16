@@ -88,8 +88,10 @@ const _ben = 'abc-7-ben-imports-races.md';
 const _list = '003-build-the-list.md';
 const _listNew = 'abc-11-build-the-list.md';
 const _import = '2026-12-05-004-write-the-import.md';
-const _importNew = '2026-12-05-abc-12-write-the-import.md';
+const _importNew = '2026-12-05-abc-13-write-the-import.md';
+// Finished in the repo, and without Jira key
 const _tidy = '005-tidy-up-the-old-list.md';
+const _tidyNew = 'abc-12-tidy-up-the-old-list.md';
 
 /// Changes the text of the ticket [name] in German.
 void _touchTicket(String name) {
@@ -150,7 +152,7 @@ void main() {
       final (code, out) = await _run(['status']);
       expect(code, 0, reason: out);
       final lines = out.trim().split('\n');
-      expect(lines, hasLength(5));
+      expect(lines, hasLength(6));
       expect(lines[0], 'new in repo      epic    001        $_anna');
       expect(
         lines[1],
@@ -160,16 +162,19 @@ void main() {
         lines[2],
         matches(RegExp(r'^new in repo\s+ticket\s+003\s+' + _list)),
       );
+      // The finished ticket without Jira key is new like any other
       expect(
         lines[3],
-        matches(RegExp(r'^new in repo\s+ticket\s+004\s+' + _import)),
+        matches(RegExp(r'^new in repo\s+ticket\s+005\s+' + _tidy + r'$')),
       );
       expect(
         lines[4],
+        matches(RegExp(r'^new in repo\s+ticket\s+004\s+' + _import)),
+      );
+      expect(
+        lines[5],
         matches(RegExp(r'^new in Jira\s+epic\s+ABC-9\s+ABC-9$')),
       );
-      // The finished ticket without Jira key is left out
-      expect(out, isNot(contains(_tidy)));
     });
 
     test('status takes an issue of another type for a ticket', () async {
@@ -204,7 +209,9 @@ void main() {
       expect(lines, [
         '✓ created ABC-10 epic $_annaNew',
         '✓ created ABC-11 ticket $_listNew (sprint 42 set)',
-        '✓ created ABC-12 ticket $_importNew (sprint 42 set)',
+        // The finished ticket: created too, but in no sprint
+        '✓ created ABC-12 ticket $_tidyNew',
+        '✓ created ABC-13 ticket $_importNew (sprint 42 set)',
         // The create of ABC-11 rewrote the link in the epic
         '✓ updated ABC-10 epic $_annaNew (links changed by this push)',
       ]);
@@ -266,10 +273,21 @@ void main() {
           'h2. Zahlt ein auf\n\n* Epics\n** ABC-10: Anna kann Ergebnisse sehen',
         ),
       );
-      expect(jira.fields('ABC-12')['customfield_400'], 'ABC-7');
-      expect(jira.properties['ABC-12']!['path'], '$_deT/$_importNew');
-      // The finished ticket stays out of Jira
-      expect(jira.issues, hasLength(6));
+      expect(jira.fields('ABC-13')['customfield_400'], 'ABC-7');
+      expect(jira.properties['ABC-13']!['path'], '$_deT/$_importNew');
+
+      // Jira: the finished ticket, moved to its final status, in no sprint
+      final d = jira.fields('ABC-12');
+      expect(d['issuetype'], {'name': 'Story'});
+      expect(d['summary'], 'Räume die alte Liste auf');
+      expect(d['description'], startsWith('h2. Aufgabe\n\nLösche die alte'));
+      expect(d['assignee'], {'name': 'anna'});
+      expect(d['status'], {'name': 'Done'});
+      expect(d['customfield_200'], isNull);
+      expect(jira.sprintPuts, ['ABC-11 42', 'ABC-13 42']);
+      expect(jira.properties['ABC-12']!['path'], '$_deT/$_tidyNew');
+      expect(jira.remoteLinks['ABC-12']!.keys, ['pm-repo:sample_pm:ABC-12']);
+      expect(jira.issues, hasLength(7));
 
       // Repo
       expect(_exists('$_de/$_anna'), isFalse);
@@ -311,6 +329,15 @@ void main() {
         expect(_exists('$dir/$_list'), isFalse);
         expect(_exists('$dir/$_import'), isFalse);
       }
+      // The finished ticket has a German copy only
+      expect(_exists('$_deT/$_tidy'), isFalse);
+      final tidy = _read('$_deT/$_tidyNew');
+      expect(tidy, startsWith('# ABC-12: Räume die alte Liste auf'));
+      expect(
+        tidy,
+        matches(_field('Jira', '[ABC-12](${jira.url}/browse/ABC-12)')),
+      );
+      expect(tidy, matches(_field('Status', 'done')));
       final list = _read('$_deT/$_listNew');
       expect(list, startsWith('# ABC-11: Baue die Liste'));
       expect(
@@ -321,25 +348,35 @@ void main() {
         ),
       );
       final import = _read('$_enT/$_importNew');
-      expect(import, startsWith('# ABC-12: Write the import'));
+      expect(import, startsWith('# ABC-13: Write the import'));
       expect(
         import,
         contains(
           '| ----: | ----- |\n'
-          '| Jira: | [ABC-12](${jira.url}/browse/ABC-12) |\n'
+          '| Jira: | [ABC-13](${jira.url}/browse/ABC-13) |\n'
           '| Lead: | Ben   |',
         ),
       );
       final index = _read('$_deT/000-index.md');
       expect(index, contains('| ABC-11 | [Baue die Liste]($_listNew)'));
-      expect(index, contains('| ABC-12 | [Schreibe den Import]($_importNew)'));
-      expect(index, contains('| 005 | [Räume die alte Liste auf]($_tidy)'));
-      expect(_exists('$_deT/$_tidy'), isTrue);
+      expect(index, contains('| ABC-13 | [Schreibe den Import]($_importNew)'));
+      expect(
+        index,
+        contains('| ABC-12 | [Räume die alte Liste auf]($_tidyNew)'),
+      );
 
       final (_, status) = await _run(['status']);
       expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
       expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
-      expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-12')));
+      expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-13')));
+      // Done in the repo and in Jira: it has left the sync
+      expect(
+        status,
+        matches(RegExp(r'closed\s+ticket\s+ABC-12\s+' + _tidyNew)),
+      );
+      final (code2, again) = await _run(['push', '--all', '--write']);
+      expect(code2, 0, reason: again);
+      expect(again, isNot(contains('ABC-12')));
     });
 
     test(
@@ -521,11 +558,14 @@ void main() {
       expect(out.split('\n'), [
         '✓ created ABC-10 epic $_annaNew',
         '✓ created ABC-11 ticket $_listNew (sprint ABC-2026-51/52 set)',
-        '✓ created ABC-12 ticket $_importNew (sprint ABC-2026-49/50 set)',
+        '✓ created ABC-12 ticket $_tidyNew',
+        '✓ created ABC-13 ticket $_importNew (sprint ABC-2026-49/50 set)',
         '✓ updated ABC-10 epic $_annaNew (links changed by this push)',
       ]);
       expect(_sprintOf('ABC-11'), '51');
-      expect(_sprintOf('ABC-12'), '50');
+      expect(_sprintOf('ABC-13'), '50');
+      // The finished ticket names no sprint and gets none
+      expect(jira.sprintPuts, ['ABC-11 51', 'ABC-13 50']);
       // The epic names a sprint, too, but gets none
       expect(jira.fields('ABC-10')['customfield_200'], isNull);
       // Five sprints, two a page: one pass of three pages for the push
@@ -534,7 +574,7 @@ void main() {
 
       final (_, status) = await _run(['status']);
       expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
-      expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-12')));
+      expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-13')));
     });
 
     group('the sprint a ticket names', () {
@@ -718,14 +758,132 @@ void main() {
       expect(jira.properties['ABC-7'], isNull);
     });
 
-    test('a finished ticket without Jira key is not synced', () async {
-      final (code, out) = await _run(['push', _tidy, '--write']);
-      expect(code, 1);
-      expect(
-        out,
-        contains('✗ $_tidy is no epic of $_de and no ticket of $_deT'),
-      );
-      expect(out, contains('a finished one without Jira key is not synced'));
+    group('a finished ticket without Jira key', () {
+      const tidyNew = 'abc-10-tidy-up-the-old-list.md';
+
+      test('is created, closed in Jira and put into no sprint', () async {
+        final (_, dry) = await _run(['push', _tidy]);
+        expect(dry, matches(RegExp(r'→ create new in repo\s+ticket\s+005')));
+        expect(jira.issues.keys, isNot(contains('ABC-10')));
+
+        final (code, out) = await _run(['push', _tidy, '--write']);
+        expect(code, 0, reason: out);
+        expect(out, '✓ created ABC-10 ticket $tidyNew');
+
+        // Jira: the fields and the link are set, the status is the final one
+        final f = jira.fields('ABC-10');
+        expect(f['issuetype'], {'name': 'Story'});
+        expect(f['summary'], 'Räume die alte Liste auf');
+        expect(f['description'], startsWith('h2. Aufgabe\n\nLösche die alte'));
+        expect(f['assignee'], {'name': 'anna'});
+        expect(f['labels'], ['sample_pm']);
+        expect(f['status'], {'name': 'Done'});
+        expect(jira.remoteLinks['ABC-10']!.values.single['object'], {
+          'url': _url('$_deT/$tidyNew'),
+          'title': 'sample_pm: $tidyNew',
+        });
+        expect(jira.properties['ABC-10']!['path'], '$_deT/$tidyNew');
+        // It went along the path of jira.jsonc: Jira has no direct way
+        expect(
+          jira.requests.where((r) => r == 'POST /issue/ABC-10/transitions'),
+          hasLength(2),
+        );
+        // Not the fallback sprint of jira.jsonc, nor any other
+        expect(jira.sprintPuts, isEmpty);
+        expect(f['customfield_200'], isNull);
+        expect(jira.created.single.keys, isNot(contains('customfield_200')));
+
+        // Repo: the file has its key
+        expect(_exists('$_deT/$_tidy'), isFalse);
+        final text = _read('$_deT/$tidyNew');
+        expect(text, startsWith('# ABC-10: Räume die alte Liste auf'));
+        expect(
+          text,
+          matches(_field('Jira', '[ABC-10](${jira.url}/browse/ABC-10)')),
+        );
+        expect(
+          _read('$_deT/000-index.md'),
+          contains('| ABC-10 | [Räume die alte Liste auf]($tidyNew)'),
+        );
+
+        // It has left the sync
+        final (_, status) = await _run(['status']);
+        expect(
+          status,
+          matches(RegExp(r'closed\s+ticket\s+ABC-10\s+' + tidyNew)),
+        );
+        final (code2, out2) = await _run(['push', tidyNew, '--write']);
+        expect(code2, 0, reason: out2);
+        expect(out2, contains('done on both sides, nothing to send'));
+        final (_, pull) = await _run(['pull']);
+        expect(pull, isNot(contains('ABC-10')));
+      });
+
+      test('goes into the active sprint its file names', () async {
+        _setSprintRow(_tidy, 'ABC-2026-49/50');
+        final (code, out) = await _run(['push', _tidy, '--write']);
+        expect(code, 0, reason: out);
+        expect(
+          out,
+          '✓ created ABC-10 ticket $tidyNew (sprint ABC-2026-49/50 set)',
+        );
+        expect(jira.sprintPuts, ['ABC-10 50']);
+        expect(_sprintOf('ABC-10'), '50');
+        expect(jira.fields('ABC-10')['status'], {'name': 'Done'});
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'closed\s+ticket\s+ABC-10')));
+      });
+
+      test('gets no sprint when the one its file names is closed', () async {
+        _setSprintRow(_tidy, 'ABC-2026-45/46');
+        final (code, out) = await _run(['push', _tidy, '--write']);
+        expect(code, 0, reason: out);
+        expect(
+          out,
+          '✓ created ABC-10 ticket $tidyNew '
+          '(sprint "ABC-2026-45/46" is not open in Jira)',
+        );
+        expect(jira.sprintPuts, isEmpty);
+        expect(jira.fields('ABC-10')['customfield_200'], isNull);
+        expect(jira.fields('ABC-10')['status'], {'name': 'Done'});
+      });
+
+      test('is closed even when the workflow makes the closed issue '
+          'read-only', () async {
+        jira.readOnlyStatuses.add('Done');
+        final (code, out) = await _run(['push', _tidy, '--write']);
+        expect(code, 0, reason: out);
+        expect(
+          out,
+          '✓ created ABC-10 ticket $tidyNew '
+          '(closed in Jira; it takes no further changes)',
+        );
+        expect(jira.fields('ABC-10')['status'], {'name': 'Done'});
+        expect(jira.remoteLinks['ABC-10'], isNotNull);
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'closed\s+ticket\s+ABC-10')));
+      });
+    });
+
+    test('a finished epic without Jira key is created and closed', () async {
+      for (final dir in [_de, _en]) {
+        final file = File('${repo.path}/$dir/$_anna');
+        file.writeAsStringSync(
+          file.readAsStringSync().replaceFirst(
+            RegExp(r'Status:(\s*)\| Entwurf'),
+            'Status: | done',
+          ),
+        );
+      }
+      final (_, before) = await _run(['status']);
+      expect(before, contains('new in repo      epic    001        $_anna'));
+      final (code, out) = await _run(['push', _anna, '--write']);
+      expect(code, 0, reason: out);
+      expect(out, '✓ created ABC-10 epic $_annaNew');
+      expect(jira.fields('ABC-10')['issuetype'], {'name': 'Epic'});
+      expect(jira.fields('ABC-10')['status'], {'name': 'Done'});
+      final (_, status) = await _run(['status']);
+      expect(status, matches(RegExp(r'closed\s+epic\s+ABC-10')));
     });
 
     test('skips a ticket that does not parse, but not an epic', () async {
@@ -987,6 +1145,7 @@ void main() {
         // An item without the row has the label of the repo only
         expect(labelsOf('ABC-10'), ['sample_pm']);
         expect(labelsOf('ABC-12'), ['sample_pm']);
+        expect(labelsOf('ABC-13'), ['sample_pm']);
         expect(jira.properties['ABC-11']!['jira']['labels'], [
           'devops',
           'next-sprint',
@@ -1040,9 +1199,10 @@ void main() {
         );
         expect(out, matches(RegExp(r'✗ new in repo\s+ticket\s+003')));
         expect(out, contains('✓ created ABC-10 epic $_annaNew'));
-        expect(out, contains('✓ created ABC-11 ticket 2026-12-05-abc-11-'));
+        expect(out, contains('✓ created ABC-11 ticket abc-11-tidy-up-'));
+        expect(out, contains('✓ created ABC-12 ticket 2026-12-05-abc-12-'));
         expect(_exists('$_deT/$_list'), isTrue);
-        expect(jira.issues.keys, isNot(contains('ABC-12')));
+        expect(jira.issues.keys, isNot(contains('ABC-13')));
       });
 
       test('added in Jira are pulled into the row and the catalogue of '
@@ -1433,8 +1593,9 @@ void main() {
           out,
           matches(RegExp(r'✗ new in repo\s+ticket\s+003\s+' + _list)),
         );
-        expect(out, contains('✓ created ABC-10 ticket 2026-12-05-abc-10-'));
-        expect(jira.issues.keys, isNot(contains('ABC-11')));
+        expect(out, contains('✓ created ABC-10 ticket abc-10-tidy-up-'));
+        expect(out, contains('✓ created ABC-11 ticket 2026-12-05-abc-11-'));
+        expect(jira.issues.keys, isNot(contains('ABC-12')));
         expect(_exists('$_deT/$_list'), isTrue);
       });
 
@@ -1446,7 +1607,8 @@ void main() {
         expect(out.split('\n'), [
           '✓ created ABC-10 epic $_annaNew',
           '✓ created ABC-11 ticket $_listNew (sprint 42 set)',
-          '✓ created ABC-12 ticket $_importNew (sprint 42 set)',
+          '✓ created ABC-12 ticket $_tidyNew',
+          '✓ created ABC-13 ticket $_importNew (sprint 42 set)',
           '✓ updated ABC-10 epic $_annaNew (links changed by this push)',
         ]);
 
@@ -1505,7 +1667,7 @@ void main() {
     test('refuses a file that is no epic or ticket', () async {
       final (code, out) = await _run(['push', 'nope.md']);
       expect(code, 1);
-      expect(out, contains('✗ nope.md is no epic of $_de and no ticket'));
+      expect(out, '✗ nope.md is no epic of $_de and no ticket of $_deT.');
     });
 
     test('notes a status Jira offers no way to', () async {

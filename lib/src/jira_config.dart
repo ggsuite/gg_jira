@@ -288,7 +288,9 @@ class JiraConfig {
   /// The Jira statuses to walk to for each status of an item.
   final Map<String, List<String>> statuses;
 
-  /// The statuses of a finished item; one without Jira key is not synced.
+  /// The status values of a finished epic or ticket: one whose issue has
+  /// reached its last Jira status is closed, and a finished ticket goes
+  /// into no fallback sprint.
   final List<String> done;
 
   /// The last line of the description; `{link}` is the link to the file.
