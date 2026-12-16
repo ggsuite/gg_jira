@@ -96,6 +96,8 @@ void main() {
         'statuses': {
           'done': ['In Progress', 'Done'],
           'draft': 'Open',
+          'review': 10010,
+          'closed': [3, '10211'],
         },
         'footer': 'F {link}',
       }, jiraUrl: 'http://localhost:1/');
@@ -120,6 +122,8 @@ void main() {
       expect(c.statuses, {
         'done': ['In Progress', 'Done'],
         'draft': ['Open'],
+        'review': ['10010'],
+        'closed': ['3', '10211'],
       });
       expect(c.footer, 'F {link}');
     });

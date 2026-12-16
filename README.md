@@ -153,7 +153,15 @@ or with one Jira rejects, every command prints the token guide.
   "board": 313, // the agile board whose sprints tickets may name
   // The words in the row Sprint that mean "in no sprint"; the default
   "backlog": ["Backlog"],
-  "issueTypes": { "epic": "Epic", "ticket": "Story" }, // the defaults
+  // The issue type of each kind, by its name (the defaults) or its id
+  "issueTypes": { "epic": "Epic", "ticket": "Story" },
+  // The Jira status of each status of the repo, by its id; a list is the
+  // path to walk when Jira offers no direct way
+  "statuses": {
+    "Draft": "10210", // Eingegangen
+    "in progress": "3", // In Progress
+    "done": ["3", "10211"], // In Progress, then Done
+  },
   // The status values of a finished item (the default): `closed` once
   // its issue is, and a finished ticket goes into no fallback sprint
   "done": ["done", "Done"],
@@ -206,6 +214,20 @@ or with one Jira rejects, every command prints the token guide.
 }
 ```
 
+Give the statuses of `statuses` by their ids. Jira translates the names
+of statuses and issue types into the language of each user's profile: one
+user reads `Eingegangen` and `In Progress`, another `To Do` and
+`In Entwicklung` for the same two statuses. A path of names moves the
+issue only for users of one language; the ids are the same for everyone.
+An entry of `statuses` matches a Jira status when it equals its id or its
+name, so names keep working where everyone reads the same ones. The same
+holds for `issueTypes`: a value of nothing but digits is an id, and a new
+issue is created with it.
+
+The ids of the statuses of each issue type are listed by
+`<baseUrl>/rest/api/2/project/<project>/statuses`, the ids of the issue
+types of the project by `<baseUrl>/rest/api/2/project/<project>`.
+
 `issueType` and `sections.description` of 0.1 are refused with a hint.
 
 The converters work on their own:
@@ -245,7 +267,10 @@ It prints:
 - An epic or ticket is one issue that carries the label of the repo
 - The Jira side that is compared holds summary, status, assignee, issue
   type, sprint, the labels without the one of the repo, the texts and the
-  epic link
+  epic link. Status and issue type count by their ids, so an issue one
+  user synced is in sync for a user of another language; their names are
+  kept beside the ids for printing only. An issue synced up to 0.3.4,
+  when the names counted, stays in sync, and the next push writes the ids
 - After each push the issue property `pmRepo` keeps a hash of the file and
   of the Jira side; `status` compares both to tell what changed where
 - Every request goes through `package:http`, with one connection per

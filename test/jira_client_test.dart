@@ -236,6 +236,24 @@ void main() {
       );
     });
 
+    test('names: a status or type by its id or its name', () {
+      const ref = {'id': '10210', 'name': 'Eingegangen'};
+      expect(JiraClient.names('10210', ref), isTrue);
+      expect(JiraClient.names('Eingegangen', ref), isTrue);
+      expect(JiraClient.names('To Do', ref), isFalse);
+      expect(JiraClient.names('10210', {'id': 10210}), isTrue);
+      expect(JiraClient.names('null', {'name': 'Open'}), isFalse);
+      expect(JiraClient.names('Open', null), isFalse);
+    });
+
+    test('isId: nothing but digits', () {
+      expect(JiraClient.isId('10210'), isTrue);
+      expect(JiraClient.isId('3'), isTrue);
+      expect(JiraClient.isId('Done'), isFalse);
+      expect(JiraClient.isId('3 Done'), isFalse);
+      expect(JiraClient.isId(''), isFalse);
+    });
+
     group('transitionTo', () {
       http.Response status(String name) => _json({
         'fields': {
@@ -269,6 +287,58 @@ void main() {
         expect(await _client(t).transitionTo('A-1', ['Doing', 'Done']), true);
         expect(t.requests[2], endsWith('{"transition":{"id":"id-Doing"}}'));
         expect(t.requests[4], endsWith('{"transition":{"id":"id-Done"}}'));
+      });
+
+      group('with statuses that have ids', () {
+        http.Response status(String id, String name) => _json({
+          'fields': {
+            'status': {'id': id, 'name': name},
+          },
+        });
+        http.Response offers(Map<String, String> to) => _json({
+          'transitions': [
+            for (final t in to.entries)
+              {
+                'id': 'id-${t.key}',
+                'to': {'id': t.key, 'name': t.value},
+              },
+          ],
+        });
+
+        test('walks a path of ids, whatever the names', () async {
+          final t = _Transport([
+            status('1', 'Offen'),
+            offers({'3': 'In Arbeit'}),
+            _empty,
+            offers({'1': 'Offen', '5': 'Erledigt'}),
+            _empty,
+          ]);
+          expect(await _client(t).transitionTo('A-1', ['3', '5']), true);
+          expect(t.requests[2], endsWith('{"transition":{"id":"id-3"}}'));
+          expect(t.requests[4], endsWith('{"transition":{"id":"id-5"}}'));
+        });
+
+        test('finds the current status by its id or its name', () async {
+          final t = _Transport([status('3', 'In Arbeit')]);
+          expect(await _client(t).transitionTo('A-1', ['1', '3']), true);
+          expect(t.requests, hasLength(1));
+
+          final t2 = _Transport([
+            status('3', 'Doing'),
+            offers({'5': 'Done'}),
+            _empty,
+          ]);
+          expect(await _client(t2).transitionTo('A-1', ['Doing', '5']), true);
+          expect(t2.requests[2], endsWith('{"transition":{"id":"id-5"}}'));
+        });
+
+        test('is false when the names are translated', () async {
+          final t = _Transport([
+            status('1', 'Offen'),
+            offers({'5': 'Erledigt'}),
+          ]);
+          expect(await _client(t).transitionTo('A-1', ['Done']), false);
+        });
       });
 
       test('is false when Jira offers no step', () async {

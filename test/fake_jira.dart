@@ -13,7 +13,9 @@ import 'dart:math';
 /// `secret`. Custom fields: 100 acceptance criteria, 200 sprint, 300 Epic
 /// Name — required on a new epic, as in Jira Data Center —, 400 Epic Link.
 /// Speaks the sprint listing of the Agile REST API for the boards of
-/// [boards].
+/// [boards]. Keeps the status and the issue type of an issue by their
+/// names and answers them as Jira does, with their ids of [statusIds] and
+/// [typeIds] and the names in the language of [translate].
 class FakeJira {
   late HttpServer _server;
   final issues = <String, Map<String, dynamic>>{};
@@ -56,6 +58,41 @@ class FakeJira {
   /// How many sprints a page of the sprint listing holds at most.
   var sprintPageSize = 2;
   var _next = 10;
+
+  /// The id of each status; the same for every user.
+  static const statusIds = {
+    'Eingegangen': '10210',
+    'In Progress': '3',
+    'Done': '10211',
+    'Codereview': '10010',
+  };
+
+  /// The id of each issue type; the same for every user.
+  static const typeIds = {'Epic': '10000', 'Story': '10001', 'Bug': '1'};
+
+  /// The names of statuses and issue types in the language of the user
+  /// who asks, e.g. `{'Eingegangen': 'To Do'}`; Jira translates them per
+  /// user. Empty: the names as they are kept.
+  var translate = <String, String>{};
+
+  /// The status or issue type [name] of [ids] as Jira answers it.
+  Map<String, dynamic> _ref(Map<String, String> ids, Object? name) => {
+    'id': ids[name],
+    'name': translate[name] ?? name,
+  };
+
+  /// [issue] as Jira answers it: status and issue type with id and name.
+  Map<String, dynamic> _answer(Map<String, dynamic> issue) {
+    final f = issue['fields'] as Map<String, dynamic>;
+    return {
+      ...issue,
+      'fields': {
+        ...f,
+        'status': _ref(statusIds, f['status']['name']),
+        'issuetype': _ref(typeIds, f['issuetype']['name']),
+      },
+    };
+  }
 
   // Eingegangen → In Progress → Done, and back
   static const _workflow = {
@@ -153,11 +190,18 @@ class FakeJira {
       final found = issues.values
           .where((i) => (i['fields']['labels'] as List).contains(label))
           .toList();
-      return send({'total': found.length, 'issues': found});
+      return send({
+        'total': found.length,
+        'issues': found.map(_answer).toList(),
+      });
     }
     if (req.method == 'POST' && path == '/issue') {
       final f = (input as Map)['fields'] as Map;
-      final type = (f['issuetype'] as Map)['name'] as String;
+      // An issue type goes by its name or by its id
+      final named = f['issuetype'] as Map;
+      final type =
+          named['name'] as String? ??
+          typeIds.keys.firstWhere((n) => typeIds[n] == named['id']);
       if (type == 'Epic' && f['customfield_300'] == null) {
         return send({
           'errors': {'customfield_300': 'Epic Name is required.'},
@@ -183,7 +227,7 @@ class FakeJira {
     final issue = issues[key];
     if (issue == null) return send(null, 404);
 
-    if (sub == null && req.method == 'GET') return send(issue);
+    if (sub == null && req.method == 'GET') return send(_answer(issue));
     if (const ['PUT', 'POST'].contains(req.method) &&
         sub != '/transitions' &&
         readOnlyStatuses.contains(fields(key)['status']['name'])) {
@@ -255,11 +299,7 @@ class FakeJira {
       return send({
         'transitions': [
           for (final to in _workflow[from]!)
-            {
-              'id': to,
-              'name': 'to $to',
-              'to': {'name': to},
-            },
+            {'id': to, 'name': 'to $to', 'to': _ref(statusIds, to)},
         ],
       });
     }
