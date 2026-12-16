@@ -152,16 +152,17 @@ class JiraClient {
       call('PUT', '/issue/$key/properties/$propertyKey', value);
 
   /// Walks the issue [key] along the statuses of [path], one transition
-  /// each; `false` when Jira does not offer a step.
+  /// each; `false` when Jira does not offer a step. A status of [path] is
+  /// its id or its name, see [names].
   Future<bool> transitionTo(String key, List<String> path) async {
     final issue = await call('GET', '/issue/$key?fields=status') as JiraJson;
-    final current = (issue['fields'] as JiraJson)['status']['name'] as String;
-    final at = path.lastIndexOf(current);
+    final current = (issue['fields'] as JiraJson)['status'] as JiraJson?;
+    final at = path.lastIndexWhere((s) => names(s, current));
     for (final target in path.skip(at + 1)) {
       final answer = await call('GET', '/issue/$key/transitions') as JiraJson;
       final transition = (answer['transitions'] as List<dynamic>)
           .cast<JiraJson>()
-          .where((t) => (t['to'] as JiraJson)['name'] == target)
+          .where((t) => names(target, t['to'] as JiraJson?))
           .firstOrNull;
       if (transition == null) return false;
       await call('POST', '/issue/$key/transitions', {
@@ -170,6 +171,15 @@ class JiraClient {
     }
     return true;
   }
+
+  /// Whether [value] of `jira.jsonc` names the status or issue type [ref]
+  /// of Jira: by its id, which is the same for every user, or by its
+  /// name, which Jira translates into the language of the user.
+  static bool names(String value, JiraJson? ref) =>
+      ref != null && (value == ref['id']?.toString() || value == ref['name']);
+
+  /// Whether [value] of `jira.jsonc` is an id: nothing but digits.
+  static bool isId(String value) => _digits.hasMatch(value);
 
   /// The sprints of the agile [board] in every state, as the Agile REST
   /// API lists them: `id`, `name` and `state`, e.g. `active`, `future`
@@ -211,6 +221,8 @@ class JiraClient {
   // ######################
   // Private
   // ######################
+
+  static final _digits = RegExp(r'^\d+$');
 
   final String _token;
   final http.Client _client;

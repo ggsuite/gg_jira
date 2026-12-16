@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.5 - 2026-12-16
+
+### Added
+
+- A status in a path of `statuses` in `jira.jsonc` may be given by its
+id, e.g. `"done": ["3", "10211"]`; an entry matches a Jira status when
+it equals its id or its name. Ids are recommended: Jira translates the
+names per user, the ids are the same for everyone
+- `issueTypes` may hold ids too; a value of nothing but digits creates
+the issue by the id of its type
+
+### Changed
+
+- The snapshot of the Jira side holds the status and the issue type by
+their ids, with the names beside them (`statusName`, `typeName`) for
+printing; the names are not hashed, so an issue synced by one user is
+no longer `changed in Jira` for a user of another language
+- An issue synced up to 0.3.4 stays in sync: its `jiraHash` of the old
+shape is still accepted, and the next push writes the new one
+- Tell Jira statuses apart by their id
+
+### Fixed
+
+- The push found no way through the workflow (`Jira offers no way to …`)
+and `closed` was not told for a user whose Jira language differs from
+the names in `statuses`: give the statuses by their ids
+
 ## 0.3.4 - 2026-12-16
 
 ### Added

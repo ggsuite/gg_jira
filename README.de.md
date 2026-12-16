@@ -153,7 +153,22 @@ einen Vorgang ablehnt, wird weggelassen und genannt.
 Die Einstellungen stehen in `jira.jsonc` im Wurzelordner des Repos, das
 persönliche Zugriffstoken in der Umgebungsvariable `JIRA_TOKEN`. Ohne
 Token, oder mit einem, das Jira ablehnt, gibt jeder Befehl die Anleitung
-zum Token aus. Die Schlüssel von `jira.jsonc` mit ihren Vorgaben stehen in
+zum Token aus.
+
+Die Status in `statuses` gehören mit ihren Ids hinein, z. B.
+`"Entwurf": "10210"` oder als Weg `"done": ["3", "10211"]`. Jira übersetzt
+die Namen von Status und Issue-Typen in die Profilsprache jedes Nutzers:
+Der eine liest `Eingegangen` und `In Progress`, der andere `To Do` und
+`In Entwicklung` für dieselben zwei Status. Ein Weg aus Namen schiebt den
+Vorgang nur für Nutzer einer Sprache; die Ids sind für alle gleich. Ein
+Eintrag von `statuses` passt auf einen Jira-Status, wenn er dessen Id oder
+dessen Name ist, Namen gehen also weiter, wo alle dieselben lesen. Für
+`issueTypes` gilt dasselbe: Ein Wert nur aus Ziffern ist eine Id, und ein
+neuer Vorgang wird mit ihr angelegt. Die Ids der Status je Issue-Typ
+listet `<baseUrl>/rest/api/2/project/<project>/statuses`, die Ids der
+Issue-Typen des Projekts `<baseUrl>/rest/api/2/project/<project>`.
+
+Die Schlüssel von `jira.jsonc` mit ihren Vorgaben stehen in
 der [englischen README](README.md#usage), darunter `statusFields.labels`
 (Vorgabe `Labels`), die Zeile mit den Labels, `placeholders`, die Texte,
 die für „nichts" stehen, `backlog` (Vorgabe `["Backlog"]`), die Wörter
@@ -198,7 +213,11 @@ Ausgabe:
 - Ein Epic oder Ticket ist ein Issue mit dem Label des Repos
 - Die verglichene Jira-Seite umfasst Zusammenfassung, Status, Bearbeiter,
   Issue-Typ, Sprint, die Labels ohne das des Repos, die Texte und den
-  Epic-Link
+  Epic-Link. Status und Issue-Typ zählen mit ihren Ids, ein Vorgang, den
+  ein Nutzer abgeglichen hat, ist also auch für einen Nutzer mit anderer
+  Sprache `in sync`; ihre Namen stehen nur zum Anzeigen daneben. Ein
+  Vorgang, der bis 0.3.4 abgeglichen wurde, als die Namen zählten, bleibt
+  `in sync`, und der nächste Push schreibt die Ids
 - Nach jedem Push hält die Issue-Property `pmRepo` einen Hash der Datei und
   der Jira-Seite; `status` vergleicht beide und erkennt, was sich wo
   geändert hat

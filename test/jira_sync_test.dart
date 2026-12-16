@@ -1970,5 +1970,250 @@ void main() {
       expect(out, contains('--- Akzeptanzkriterien in Jira, as Markdown:'));
       expect(out, contains('    - [x] Alles'));
     });
+
+    group('statuses and issue types by their id', () {
+      // Another user of the same Jira reads the names in his language
+      const otherLanguage = {
+        'Eingegangen': 'To Do',
+        'In Progress': 'In Entwicklung',
+        'Done': 'Fertig',
+      };
+
+      // ... and the names of the issue types too
+      const otherTypes = {...otherLanguage, 'Epic': 'Vorhaben'};
+
+      /// Replaces [from] by [to] in jira.jsonc.
+      void config(String from, String to) {
+        final file = File('${repo.path}/jira.jsonc');
+        final text = file.readAsStringSync();
+        expect(text, contains(from));
+        file.writeAsStringSync(text.replaceFirst(from, to));
+      }
+
+      /// Gives the statuses of jira.jsonc by their ids.
+      void statusesById() {
+        config('"Entwurf": "Eingegangen"', '"Entwurf": "10210"');
+        config('"in Arbeit": "In Progress"', '"in Arbeit": "3"');
+        config('"done": ["In Progress", "Done"]', '"done": ["3", 10211]');
+      }
+
+      /// Sets the status of the epic Anna in the repo.
+      void setStatus(String status) {
+        for (final dir in [_de, _en]) {
+          final file = File('${repo.path}/$dir/$_annaNew');
+          file.writeAsStringSync(
+            file.readAsStringSync().replaceFirst(
+              RegExp(r'Status:(\s*)\| Entwurf'),
+              'Status: | $status',
+            ),
+          );
+        }
+      }
+
+      test('a path of ids moves the issue and closes it', () async {
+        statusesById();
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 0, reason: out);
+        expect(out, isNot(contains('Jira offers no way')));
+        expect(jira.fields('ABC-10')['status'], {'name': 'Eingegangen'});
+        expect(jira.fields('ABC-12')['status'], {'name': 'Done'});
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+        expect(status, matches(RegExp(r'closed\s+ticket\s+ABC-12')));
+
+        setStatus('in Arbeit');
+        final (code2, out2) = await _run(['push', '--all', '--write']);
+        expect(code2, 0, reason: out2);
+        expect(jira.fields('ABC-10')['status'], {'name': 'In Progress'});
+      });
+
+      test('a path of names fails for a user of another language', () async {
+        jira.translate = otherLanguage;
+        final (code, out) = await _run(['push', _tidy, '--write']);
+        expect(code, 0, reason: out);
+        expect(out, contains('Jira offers no way to "Done"'));
+        expect(jira.fields('ABC-10')['status'], {'name': 'Eingegangen'});
+      });
+
+      test('a path of ids works for a user of another language', () async {
+        statusesById();
+        jira.translate = otherLanguage;
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 0, reason: out);
+        expect(out, isNot(contains('Jira offers no way')));
+        expect(jira.fields('ABC-12')['status'], {'name': 'Done'});
+        setStatus('in Arbeit');
+        await _run(['push', '--all', '--write']);
+        expect(jira.fields('ABC-10')['status'], {'name': 'In Progress'});
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+        expect(status, matches(RegExp(r'closed\s+ticket\s+ABC-12')));
+      });
+
+      test('an issue synced in one language is in sync in another', () async {
+        statusesById();
+        await _run(['push', '--all', '--write']);
+        final (_, before) = await _run(['status']);
+        expect(before, isNot(contains('changed in Jira')));
+
+        jira.translate = otherLanguage;
+        final (_, status) = await _run(['status']);
+        expect(status, before);
+        expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+        expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
+        expect(status, matches(RegExp(r'closed\s+ticket\s+ABC-12')));
+        final (_, push) = await _run(['push', _annaNew, '--write']);
+        expect(push, contains('— nothing to send'));
+
+        // And back: what the other user pushed is in sync for the first
+        setStatus('in Arbeit');
+        await _run(['push', '--all', '--write']);
+        jira.translate = {};
+        final (_, status2) = await _run(['status']);
+        expect(status2, isNot(contains('changed in Jira')));
+        expect(status2, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+      });
+
+      test('the snapshot holds the ids, and the names beside them', () async {
+        await _run(['push', '--all', '--write']);
+        final snap = jira.properties['ABC-10']!['jira'] as Map;
+        expect(snap['status'], '10210');
+        expect(snap['statusName'], 'Eingegangen');
+        expect(snap['type'], '10000');
+        expect(snap['typeName'], 'Epic');
+      });
+
+      test('a closed item by names stays closed by ids', () async {
+        await _run(['push', '--all', '--write']);
+        statusesById();
+        jira.translate = otherLanguage;
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'closed\s+ticket\s+ABC-12')));
+      });
+
+      test('a path of names closes only in its own language', () async {
+        await _run(['push', '--all', '--write']);
+        final (_, status) = await _run(['status']);
+        expect(status, matches(RegExp(r'closed\s+ticket\s+ABC-12')));
+        jira.translate = otherLanguage;
+        final (_, status2) = await _run(['status']);
+        expect(status2, isNot(contains('closed')));
+      });
+
+      group('an issue synced up to 0.3.4', () {
+        /// Rewrites the issue property of [key] as 0.3.4 wrote it: the
+        /// snapshot holds the names of the status and of the issue type.
+        void asOf034(String key) {
+          final property = jira.properties[key]!;
+          final now = property['jira'] as Map<String, dynamic>;
+          final old = <String, dynamic>{
+            'summary': now['summary'],
+            'status': now['statusName'],
+            'assignee': now['assignee'],
+            'type': now['typeName'],
+            'sprint': now['sprint'],
+            'labels': now['labels'],
+            'description': now['description'],
+            'acceptanceCriteria': now['acceptanceCriteria'],
+            if (now.containsKey('epicLink')) 'epicLink': now['epicLink'],
+          };
+          property['jira'] = old;
+          property['jiraHash'] = hash({
+            ...old,
+            'sprint': (old['sprint'] as Map?)?['id'],
+          });
+        }
+
+        test('stays in sync, and the next push writes the ids', () async {
+          await _run(['push', '--all', '--write']);
+          final newHash = jira.properties['ABC-10']!['jiraHash'];
+          for (final key in ['ABC-10', 'ABC-11']) {
+            asOf034(key);
+          }
+          expect(jira.properties['ABC-10']!['jiraHash'], isNot(newHash));
+          final (_, status) = await _run(['status']);
+          expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+          expect(status, matches(RegExp(r'in sync\s+ticket\s+ABC-11')));
+          final (_, pull) = await _run(['pull']);
+          expect(pull, isNot(contains('ABC-10')));
+
+          final file = File('${repo.path}/$_de/$_annaNew');
+          file.writeAsStringSync('${file.readAsStringSync()}\nMehr.\n');
+          final (code, out) = await _run(['push', _annaNew, '--write']);
+          expect(code, 0, reason: out);
+          expect(out, contains('✓ updated ABC-10'));
+          final property = jira.properties['ABC-10']!;
+          expect(property['jiraHash'], newHash);
+          expect((property['jira'] as Map)['status'], '10210');
+        });
+
+        test('shows only what changed in Jira, by its names', () async {
+          await _run(['push', '--all', '--write']);
+          asOf034('ABC-10');
+          jira.fields('ABC-10')['status'] = {'name': 'In Progress'};
+          final (_, status) = await _run(['status']);
+          expect(status, matches(RegExp(r'changed in Jira\s+epic\s+ABC-10')));
+          final (code, out) = await _run(['pull']);
+          expect(code, 0, reason: out);
+          expect(out, contains('  status: Eingegangen → In Progress'));
+          expect(out, isNot(contains('  type: Epic →')));
+        });
+      });
+
+      test('pull prints the names of statuses and issue types', () async {
+        await _run(['push', '--all', '--write']);
+        jira.fields('ABC-10')['status'] = {'name': 'In Progress'};
+        jira.fields('ABC-10')['issuetype'] = {'name': 'Story'};
+        final (code, out) = await _run(['pull']);
+        expect(code, 0, reason: out);
+        expect(out, contains('  status: Eingegangen → In Progress'));
+        expect(out, contains('  type: Epic → Story'));
+        expect(out, contains('(type Story in Jira, expected Epic)'));
+
+        // An issue without file, in the language of the user
+        jira.translate = otherTypes;
+        final (_, out2) = await _run(['pull']);
+        expect(out2, contains('  status: Eingegangen → In Entwicklung'));
+        expect(out2, contains('  type: Vorhaben, status: To Do, assignee'));
+      });
+
+      test('pull prints the id of a status Jira sends no name for', () async {
+        await _run(['push', '--all', '--write']);
+        (jira.properties['ABC-10']!['jira'] as Map)['statusName'] = null;
+        jira.fields('ABC-10')['status'] = {'name': 'In Progress'};
+        final (_, out) = await _run(['pull']);
+        expect(out, contains('  status: 10210 → In Progress'));
+      });
+
+      test('issue types by their id are created and checked', () async {
+        config(
+          '"issueTypes": { "epic": "Epic", "ticket": "Story" }',
+          '"issueTypes": { "epic": "10000", "ticket": 10001 }',
+        );
+        jira.translate = otherTypes;
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 0, reason: out);
+        expect(jira.created.first['issuetype'], {'id': '10000'});
+        expect(jira.created[1]['issuetype'], {'id': '10001'});
+        expect(jira.fields('ABC-10')['issuetype'], {'name': 'Epic'});
+        expect(jira.fields('ABC-11')['issuetype'], {'name': 'Story'});
+
+        // The type is told apart by its id, whatever its name
+        final (_, status) = await _run(['status']);
+        expect(status, isNot(contains('in Jira, expected')));
+        expect(status, matches(RegExp(r'in sync\s+epic\s+ABC-10')));
+        expect(status, matches(RegExp(r'new in Jira\s+epic\s+ABC-9')));
+
+        jira.fields('ABC-10')['issuetype'] = {'name': 'Story'};
+        final (_, status2) = await _run(['status']);
+        expect(status2, contains('(type Story in Jira, expected 10000)'));
+      });
+
+      test('a translated type name fails the type given by name', () async {
+        jira.translate = otherTypes;
+        final (_, status) = await _run(['status']);
+        expect(status, contains('(type Vorhaben in Jira, expected Epic)'));
+      });
+    });
   });
 }

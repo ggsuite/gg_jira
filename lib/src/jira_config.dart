@@ -115,8 +115,8 @@ class JiraConfig {
       project: json['project'] as String,
       label: json['label'] as String,
       repoUrl: json['repoUrl'] as String,
-      epicIssueType: types['epic'] as String? ?? d.epicIssueType,
-      ticketIssueType: types['ticket'] as String? ?? d.ticketIssueType,
+      epicIssueType: types['epic']?.toString() ?? d.epicIssueType,
+      ticketIssueType: types['ticket']?.toString() ?? d.ticketIssueType,
       language: json['language'] as String?,
       sprint: json['sprint'],
       board: json['board'],
@@ -144,9 +144,9 @@ class JiraConfig {
       placeholders: _strings(json['placeholders']) ?? d.placeholders,
       statuses: {
         for (final e in _map(json['statuses']).entries)
-          e.key: e.value is List
-              ? (e.value as List<dynamic>).cast<String>()
-              : [e.value as String],
+          e.key: [
+            for (final s in e.value is List ? e.value as List : [e.value]) '$s',
+          ],
       },
       done: _strings(json['done']) ?? d.done,
       footer: json['footer'] as String? ?? d.footer,
@@ -293,7 +293,9 @@ class JiraConfig {
     'n. n.',
   ];
 
-  /// The Jira statuses to walk to for each status of an item.
+  /// The Jira statuses to walk to for each status of an item, each by
+  /// its id, e.g. `10210`, or by its name. Jira translates the names into
+  /// the language of each user; the ids are the same for everyone.
   final Map<String, List<String>> statuses;
 
   /// The status values of a finished epic or ticket: one whose issue has

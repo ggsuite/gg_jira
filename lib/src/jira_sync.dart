@@ -98,15 +98,21 @@ class JiraEntry {
   /// What the sync compares on the Jira side, see [JiraSync.snapshot].
   final JiraJson? snapshot;
 
-  /// The issue type the item needs; `null` for an issue without file.
+  /// The issue type the item needs, as `issueTypes` of `jira.jsonc` gives
+  /// it: its id or its name; `null` for an issue without file.
   final String? expectedType;
 
-  /// The issue type in Jira when it is not [expectedType], else `null`.
+  /// The name of the issue type in Jira when [expectedType] is neither
+  /// its id nor its name, else `null`.
   String? get wrongType {
     final type = snapshot?['type'] as String?;
-    return expectedType == null || type == null || type == expectedType
+    final name = snapshot?['typeName'] as String?;
+    return expectedType == null ||
+            type == null ||
+            expectedType == type ||
+            expectedType == name
         ? null
-        : type;
+        : name ?? type;
   }
 
   /// One line: state, kind, key and file.
@@ -328,8 +334,8 @@ class JiraSync {
     }
     for (final issue in byKey.values) {
       final f = issue['fields'] as JiraJson;
-      final type = (f['issuetype'] as JiraJson?)?['name'];
-      final kind = type == config.epicIssueType
+      final type = f['issuetype'] as JiraJson?;
+      final kind = JiraClient.names(config.epicIssueType, type)
           ? ItemKind.epic
           : ItemKind.ticket;
       result.add(
@@ -348,18 +354,25 @@ class JiraSync {
   /// What the sync compares on the Jira side of [issue], an item of
   /// [kind]: summary, status, assignee, issue type, the last sprint, the
   /// labels without the one of the repo, the hashes of the texts and, for
-  /// a ticket, the epic link.
+  /// a ticket, the epic link. The status and the issue type are held by
+  /// their ids, which are the same for every user; `statusName` and
+  /// `typeName` hold the names for printing, in the language of the user
+  /// who read the issue.
   JiraJson snapshot(JiraJson issue, ItemKind kind) {
     final f = issue['fields'] as JiraJson;
+    final status = f['status'] as JiraJson?;
+    final type = f['issuetype'] as JiraJson?;
     final sprints = sprintsOf(issue);
     final assignee = f['assignee'] as JiraJson?;
     final ac = config.acceptanceCriteriaField;
     final epicLink = config.epicLinkField;
     return {
       'summary': f['summary'] ?? '',
-      'status': (f['status'] as JiraJson?)?['name'] ?? '',
+      'status': status?['id']?.toString() ?? status?['name'] ?? '',
+      'statusName': status?['name'],
       'assignee': assignee?['name'] ?? assignee?['accountId'],
-      'type': (f['issuetype'] as JiraJson?)?['name'],
+      'type': type?['id']?.toString() ?? type?['name'],
+      'typeName': type?['name'],
       'sprint': sprints.isEmpty
           ? null
           : {'id': sprints.last['id'], 'name': sprints.last['name']},
@@ -393,9 +406,13 @@ class JiraSync {
   }
 
   /// The hash of a [snapshot]: a sprint counts by its id, so a renamed or
-  /// started sprint changes nothing.
-  String snapshotHash(JiraJson snapshot) =>
-      hash({...snapshot, 'sprint': _sprintId(snapshot)});
+  /// started sprint changes nothing; the names of the status and of the
+  /// issue type do not count, so the language of the user changes nothing.
+  String snapshotHash(JiraJson snapshot) => hash(
+    {...snapshot, 'sprint': _sprintId(snapshot)}
+      ..remove('statusName')
+      ..remove('typeName'),
+  );
 
   /// The labels the row Labels of [item] names, comma-separated, without
   /// links and backticks; none for an empty cell or a placeholder such as
@@ -493,17 +510,32 @@ class JiraSync {
 
   // ...........................................................................
   JiraState _state(PlanItem item, JiraJson? property, JiraJson snap) {
-    if (_isDone(item) && snap['status'] == _targetStatus(item)?.last) {
+    final last = _targetStatus(item)?.last;
+    if (_isDone(item) &&
+        last != null &&
+        (last == snap['status'] || last == snap['statusName'])) {
       return JiraState.closed;
     }
     if (property == null) return JiraState.notLinkedYet;
     final repoChanged = property['repoHash'] != hash(item.text);
-    final jiraChanged = property['jiraHash'] != snapshotHash(snap);
+    final jiraHash = property['jiraHash'];
+    final jiraChanged =
+        jiraHash != snapshotHash(snap) && jiraHash != _legacyHash(snap);
     if (repoChanged && jiraChanged) return JiraState.conflict;
     if (repoChanged) return JiraState.changedInRepo;
     if (jiraChanged) return JiraState.changedInJira;
     return JiraState.inSync;
   }
+
+  // ...........................................................................
+  /// The hash of [snapshot] as the sync computed it up to 0.3.4, when a
+  /// snapshot held the names of the status and of the issue type: an
+  /// issue synced back then is still in sync.
+  String _legacyHash(JiraJson snapshot) => snapshotHash({
+    ...snapshot,
+    'status': snapshot['statusName'] ?? '',
+    'type': snapshot['typeName'],
+  });
 
   // ...........................................................................
   /// Whether the status of [item] is one of the finished ones.
@@ -560,7 +592,7 @@ class JiraSync {
       final epicName = config.epicNameField;
       final fields = <String, dynamic>{
         'project': {'key': config.project},
-        'issuetype': {'name': config.issueType(item.kind)},
+        'issuetype': _typeRef(config.issueType(item.kind)),
         'summary': item.title,
         'labels': [config.label, ...labelsOf(item)],
         if (item.kind == ItemKind.epic && epicName != null)
@@ -823,6 +855,11 @@ class JiraSync {
   }
 
   // ...........................................................................
+  /// The issue [type] of `jira.jsonc` as Jira takes it: an id or a name.
+  JiraJson _typeRef(String type) =>
+      JiraClient.isId(type) ? {'id': type} : {'name': type};
+
+  // ...........................................................................
   /// The Jira statuses to walk to for the status of [item].
   List<String>? _targetStatus(PlanItem item) {
     final value = item.status[config.statusRow];
@@ -864,7 +901,7 @@ class JiraSync {
     final now = e.snapshot!;
     return [
       for (final k in ['summary', 'status', 'assignee', 'type', 'epicLink'])
-        if (before[k] != now[k]) k,
+        if (_held(before, k) != _held(now, k, as: before)) k,
       if (_sprintId(before) != _sprintId(now)) 'sprint',
       if (_labels(before) != _labels(now)) 'labels',
       if (before['description'] != now['description']) 'description',
@@ -873,6 +910,22 @@ class JiraSync {
         'acceptanceCriteria',
     ];
   }
+
+  /// What [snapshot] holds for [k], in the shape of the snapshot [as]:
+  /// one of up to 0.3.4 holds the names of the status and of the issue
+  /// type, not their ids.
+  Object? _held(JiraJson snapshot, String k, {JiraJson? as}) =>
+      _named.contains(k) && !(as ?? snapshot).containsKey('${k}Name')
+      ? _name(snapshot, k)
+      : snapshot[k];
+
+  /// The name of the status or issue type [k] of [snapshot] for printing;
+  /// what it holds for [k] when it knows no name.
+  Object? _name(JiraJson snapshot, String k) =>
+      snapshot['${k}Name'] ?? snapshot[k];
+
+  /// The entries of a snapshot that come with a name beside their id.
+  static const _named = ['status', 'type'];
 
   Object? _sprintId(JiraJson snapshot) => (snapshot['sprint'] as Map?)?['id'];
 
@@ -894,8 +947,8 @@ class JiraSync {
     final s = e.snapshot!;
     ggLog('  summary: ${f['summary']}');
     ggLog(
-      '  type: ${s['type'] ?? '—'}, '
-      'status: ${s['status']}, assignee: ${s['assignee'] ?? '—'}, '
+      '  type: ${_name(s, 'type') ?? '—'}, '
+      'status: ${_name(s, 'status')}, assignee: ${s['assignee'] ?? '—'}, '
       'sprint: ${_sprintName(s['sprint']) ?? '—'}, '
       'labels: ${_labels(s) ?? '—'}',
     );
@@ -912,6 +965,7 @@ class JiraSync {
       Object? show(JiraJson s) => switch (c) {
         'sprint' => _sprintName(s[c]),
         'labels' => _labels(s),
+        'status' || 'type' => _name(s, c),
         _ => s[c],
       };
       ggLog('  $c: ${show(before) ?? '—'} → ${show(e.snapshot!) ?? '—'}');
