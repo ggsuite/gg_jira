@@ -15,7 +15,7 @@
   "domain": [
     "Jira sync: epics and tickets, compare by hashes in the issue property pmRepo, pull, explicit push (files or --all), renumber to the Jira key, epic link, sprint of tickets: named in the file (agile board), else default sprint; never creates sprints",
     "Labels: row Labels of the status table, synced both ways; label catalogue labels.md per language, only appended to",
-    "Main branch only: push refuses on another branch than repoBranch and holds back uncommitted files (RepoGit, git on the path)",
+    "Committed and pushed only: push runs on repoBranch or on a pushed branch, refuses on a branch that is not pushed and holds back uncommitted files (RepoGit, git on the path); the issue property keeps the branch, an issue whose file is on another branch is on a branch, not new in Jira",
     "Markup: Markdown to Jira wiki markup with plain issue keys and without sections or list groups that hold only placeholders; wiki markup and HTML back to Markdown",
     "Jira access: personal access token from JIRA_TOKEN, token guide, HTTP through package:http (runWithClient replaces it)",
   ],

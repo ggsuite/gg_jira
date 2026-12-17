@@ -70,7 +70,37 @@ void main() {
       _git(['checkout', '--quiet', '-b', 'more-tickets']);
       expect(await git.branch(), 'more-tickets');
       _git(['checkout', '--quiet', '--detach']);
-      expect(await git.branch(), 'HEAD');
+      expect(await git.branch(), RepoGit.detached);
+    });
+
+    test('tells whether the branch is pushed', () async {
+      final remote = Directory.systemTemp.createTempSync('gg_jira_remote_');
+      addTearDown(() => remote.deleteSync(recursive: true));
+      Process.runSync('git', ['init', '--quiet', '--bare', remote.path]);
+      _git(['init', '--quiet', '--initial-branch=main']);
+      _git(['add', '.']);
+      _git(['commit', '--quiet', '-m', 'Plan the quarter']);
+      final git = RepoGit(root: root.path);
+      // No upstream
+      expect(await git.isPushed(), isFalse);
+
+      _git(['remote', 'add', 'origin', remote.path]);
+      _git(['push', '--quiet', '-u', 'origin', 'main']);
+      expect(await git.isPushed(), isTrue);
+
+      // A commit the upstream does not have
+      File('${root.path}/$ticket')
+          .writeAsStringSync('x', mode: FileMode.append);
+      _git(['commit', '--quiet', '-am', 'Say more']);
+      expect(await git.isPushed(), isFalse);
+      _git(['push', '--quiet']);
+      expect(await git.isPushed(), isTrue);
+
+      // A new branch has no upstream, and no branch has none either
+      _git(['checkout', '--quiet', '-b', 'more-tickets']);
+      expect(await git.isPushed(), isFalse);
+      _git(['checkout', '--quiet', '--detach', 'main']);
+      expect(await git.isPushed(), isFalse);
     });
   });
 }

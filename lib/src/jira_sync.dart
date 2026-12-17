@@ -39,6 +39,10 @@ enum JiraState {
   /// An issue with the label of the repo that has no file.
   newInJira('new in Jira'),
 
+  /// An issue with the label of the repo whose file is on another branch:
+  /// a push from that branch created it.
+  onBranch('on a branch'),
+
   /// The item names an issue that does not exist.
   missingInJira('missing in Jira'),
 
@@ -122,8 +126,11 @@ class JiraEntry {
     final wrong = wrongType == null
         ? ''
         : ' (type $wrongType in Jira, expected $expectedType)';
+    final branch = state == JiraState.onBranch
+        ? ' (branch ${property?['branch']})'
+        : '';
     return '${state.label.padRight(16)} ${kind.name.padRight(7)} '
-        '${key.padRight(10)} $name$wrong';
+        '${key.padRight(10)} $name$wrong$branch';
   }
 }
 
@@ -133,8 +140,8 @@ class JiraEntry {
 class JiraSync {
   /// Constructor
   ///
-  /// - [git] tells the branch of the repo and what is not committed; by
-  ///   default git in the root of [repo]
+  /// - [git] tells the branch of the repo, whether it is pushed and what
+  ///   is not committed; by default git in the root of [repo]
   JiraSync({
     required this.repo,
     required this.jira,
@@ -169,9 +176,10 @@ class JiraSync {
   }
 
   // ...........................................................................
-  /// Shows what changed in Jira and the issues that exist only there;
-  /// with [write] takes over sprint, lead and labels into every language
-  /// copy, and appends the labels the label catalogue does not know.
+  /// Shows what changed in Jira and the issues that exist only there, but
+  /// none whose file is on another branch. With [write] takes over sprint,
+  /// lead and labels into every language copy, and appends the labels the
+  /// label catalogue does not know.
   Future<List<JiraEntry>> pull({bool write = false}) async {
     final entries = await compare();
     const shown = {
@@ -209,9 +217,11 @@ class JiraSync {
   /// [write] sends them. Returns `false` when nothing was named or an item
   /// was held back.
   ///
-  /// Only what is on the branch `repoBranch` goes to Jira: in a git work
-  /// tree on another branch it throws, and a file with uncommitted changes
-  /// is held back.
+  /// Only what is committed on the branch `repoBranch` or on a pushed
+  /// branch goes to Jira: in a git work tree it throws on another branch
+  /// that has no upstream or commits its upstream does not have, and when
+  /// no branch is checked out; a file with uncommitted changes is held
+  /// back. The links in Jira point to `repoBranch` either way.
   Future<bool> push({
     List<String> files = const [],
     List<String> resolved = const [],
@@ -228,16 +238,23 @@ class JiraSync {
       return false;
     }
     final inGit = await git.isWorkTree();
-    if (inGit) {
-      final branch = await git.branch();
-      final main = config.repoBranch;
-      if (branch != main) {
-        throw JiraException(
-          'Only $main goes to Jira; the repo is on $branch. Merge the '
-          'change first, then push it from $main.',
-        );
-      }
+    final main = config.repoBranch;
+    final branch = inGit ? await git.branch() : main;
+    if (branch == RepoGit.detached) {
+      throw JiraException(
+        'The repo is on no branch (detached HEAD). Check out $main or a '
+        'pushed branch first: only what is on one of them goes to Jira.',
+      );
     }
+    if (branch != main && !await git.isPushed()) {
+      throw JiraException(
+        'Push the branch $branch first: only what is pushed goes to Jira.',
+      );
+    }
+    _branch = branch;
+    final held = branch == main
+        ? 'commit it first; only what is committed goes to Jira'
+        : 'commit and push it first; only what is pushed goes to Jira';
     final entries = await compare();
     for (final n in named) {
       if (!entries.any((e) => e.item?.basename == n)) {
@@ -274,10 +291,7 @@ class JiraSync {
         continue;
       }
       if (uncommitted.contains(e)) {
-        ggLog(
-          '✗ ${e.describe()} — commit and merge it first; only what is on '
-          '${config.repoBranch} goes to Jira',
-        );
+        ggLog('✗ ${e.describe()} — $held');
         ok = false;
         continue;
       }
@@ -319,7 +333,8 @@ class JiraSync {
 
   // ...........................................................................
   /// Compares every epic and ticket of the repo with its issue, and lists
-  /// the issues with the label of the repo that have no file.
+  /// the issues with the label of the repo that have no file: as new in
+  /// Jira, or as on a branch when a push from another branch created them.
   Future<List<JiraEntry>> compare() async {
     final items = repo.items(warn: ggLog);
     final byKey = {for (final i in await jira.labelled()) i['key']: i};
@@ -332,18 +347,15 @@ class JiraSync {
         ),
       );
     }
-    for (final issue in byKey.values) {
-      final f = issue['fields'] as JiraJson;
-      final type = f['issuetype'] as JiraJson?;
-      final kind = JiraClient.names(config.epicIssueType, type)
-          ? ItemKind.epic
-          : ItemKind.ticket;
-      result.add(
-        JiraEntry(
-          state: JiraState.newInJira,
-          kind: kind,
-          issue: issue,
-          snapshot: snapshot(issue, kind),
+    final alone = byKey.values.toList();
+    if (alone.isEmpty) return result;
+    final branch = await git.isWorkTree()
+        ? await git.branch()
+        : config.repoBranch;
+    for (var i = 0; i < alone.length; i += parallelRequests) {
+      result.addAll(
+        await Future.wait(
+          alone.skip(i).take(parallelRequests).map((s) => _alone(s, branch)),
         ),
       );
     }
@@ -492,7 +504,8 @@ class JiraSync {
   /// The Jira server.
   final JiraClient jira;
 
-  /// Tells the branch of the repo and what is not committed.
+  /// Tells the branch of the repo, whether it is pushed and what is not
+  /// committed.
   final RepoGit git;
 
   /// Where the output goes.
@@ -655,6 +668,13 @@ class JiraSync {
       },
     });
     final target = _targetStatus(item);
+    // A lead without a Jira name leaves the assignee as it is: remember
+    // it, because a workflow may assign the issue to whoever moves it
+    final keepsAssignee = target != null && !fields.containsKey('assignee');
+    final assigneeBefore = keepsAssignee
+        ? ((await jira.issue(key))!['fields'] as JiraJson)['assignee']
+              as JiraJson?
+        : null;
     final moved = target == null || await jira.transitionTo(key, target);
     if (!moved) {
       notes.add(
@@ -666,11 +686,20 @@ class JiraSync {
       // A workflow may assign the issue to whoever moves it; the lead wins
       if (target != null && fields.containsKey('assignee')) {
         notes.addAll(await _putFields(key, {'assignee': fields['assignee']}));
+      } else if (keepsAssignee) {
+        notes.addAll(
+          await _putFields(key, {
+            'assignee': assigneeBefore == null
+                ? null
+                : {'name': assigneeBefore['name']},
+          }),
+        );
       }
       final snap = snapshot((await jira.issue(key))!, item.kind);
       await jira.setProperty(key, {
         'repo': config.repoUrl,
         'path': item.file,
+        'branch': _branch ?? config.repoBranch,
         'repoHash': hash(item.text),
         'jiraHash': snapshotHash(snap),
         'jira': snap,
@@ -749,6 +778,9 @@ class JiraSync {
     await put(sprint);
     return [...notes, 'sprint $sprint set'];
   }
+
+  /// The branch the push runs on; `null` before a push.
+  String? _branch;
 
   /// The sprints of the board, read once per sync.
   Future<List<JiraJson>>? _boardSprints;
@@ -892,6 +924,41 @@ class JiraSync {
       property: property,
       snapshot: snap,
       expectedType: config.issueType(kind),
+    );
+  }
+
+  // ...........................................................................
+  /// The entry of [issue], which has the label of the repo and no file,
+  /// with the repo on [branch]: on a branch when its issue property names
+  /// another branch and a file that is in no language of this tree, else
+  /// new in Jira.
+  Future<JiraEntry> _alone(JiraJson issue, String branch) async {
+    final f = issue['fields'] as JiraJson;
+    final type = f['issuetype'] as JiraJson?;
+    final kind = JiraClient.names(config.epicIssueType, type)
+        ? ItemKind.epic
+        : ItemKind.ticket;
+    final property = await jira.property(issue['key'] as String);
+    final from = property?['branch'];
+    final path = property?['path'];
+    final elsewhere =
+        from is String && from != branch && path is String && !_inTree(path);
+    return JiraEntry(
+      state: elsewhere ? JiraState.onBranch : JiraState.newInJira,
+      kind: kind,
+      issue: issue,
+      property: property,
+      snapshot: snapshot(issue, kind),
+    );
+  }
+
+  /// Whether [path] of an issue property, e.g. `pm/de/2026-Q4/epics/a.md`,
+  /// exists in the tree, in the language it names or in another one.
+  bool _inTree(String path) {
+    final parts = p.posix.split(path);
+    if (parts.length < 3 || parts.first != 'pm') return repo.exists(path);
+    return repo.languages.any(
+      (lang) => repo.exists(p.posix.joinAll(['pm', lang, ...parts.skip(2)])),
     );
   }
 

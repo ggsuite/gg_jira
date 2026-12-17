@@ -210,7 +210,8 @@ class JiraPushCommand extends JiraSyncCommand {
   String get description =>
       'Creates and updates the named epics and tickets in Jira; with --all '
       'every one that is new or changed in the repo, epics first. Only what '
-      'is committed on the main branch of the repo is sent.';
+      'is committed on the main branch or on a pushed branch of the repo '
+      'is sent.';
 
   @override
   Future<bool> exec(JiraSync sync) => sync.push(

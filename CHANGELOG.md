@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.6 - 2026-12-17
+
+- Keep the assignee of an issue whose lead has no Jira name, also when
+the workflow assigns the issue to whoever moves its status
+
+### Added
+
+- The issue property `pmRepo` holds `branch`, the branch of the push
+- The state `on a branch`: an issue with the label of the repo and
+without file whose property names another branch than the checked-out
+one and a path that is in no language of the tree. `status` shows it
+with `(branch <name>)`, `pull` does not list it and `push` cannot send
+it. Without property, or with one that names no branch, the issue stays
+`new in Jira`
+- `RepoGit.isPushed` and `RepoGit.detached`
+
+### Changed
+
+- Changed behaviour: `push` no longer waits for the main branch. In a git
+work tree it runs on `repoBranch` as before and now also on every other
+branch that is pushed, i.e. has an upstream that holds every commit of
+it. On a branch without upstream or with commits its upstream does not
+have it stops before any request with `Push the branch <branch> first: only what is pushed goes to Jira.`; this replaces `Only <repoBranch> goes to Jira; the repo is on <branch> …`
+- With no branch checked out `push` stops with `The repo is on no branch (detached HEAD). …`
+- A file with uncommitted changes is held back with `commit it first; only what is committed goes to Jira` on the main branch and with `commit and push it first; only what is pushed goes to Jira` on another branch,
+no longer with `commit and merge it first; …`
+- The links in Jira lead to `repoBranch` as before, also for a push from
+another branch: they work once the branch is merged
+- Push to Jira from a pushed branch
+
 ## 0.3.5 - 2026-12-16
 
 ### Added

@@ -50,15 +50,40 @@ Tickets, oder mit `--all` alle, die im Repo neu oder geändert sind, Epics
 zuerst. Ohne Dateien und ohne `--all` schickt es nichts und endet mit 1.
 Ohne `--write` zeigt es nur, was es schicken würde.
 
-Nach Jira geht nur, was auf dem Hauptzweig liegt. Ist das Repo ein
-git-Arbeitsverzeichnis, verweigert `push` — auch der Probelauf — auf jedem
-Zweig außer `repoBranch` aus `jira.jsonc` (Vorgabe `main`):
-`Only main goes to Jira; the repo is on <branch>. Merge the change first,
-then push it from main.` Eine Datei mit nicht eingecheckten Änderungen in
-einer ihrer Sprachkopien wird mit `commit and merge it first; only what is
-on main goes to Jira` zurückgehalten, die anderen Dateien gehen weiter und
-der Push endet mit 1. `status` und `pull` laufen auf jedem Zweig. Ein
-Repo, das kein git-Arbeitsverzeichnis ist, wird nicht geprüft.
+Nach Jira geht nur, was auf dem Hauptzweig oder auf einem gepushten Zweig
+eingecheckt ist; ein Ticket wird also abgeglichen, sobald sein Zweig
+gepusht ist. Ist das Repo ein git-Arbeitsverzeichnis, läuft `push` — auch
+der Probelauf — auf `repoBranch` aus `jira.jsonc` (Vorgabe `main`) und auf
+jedem anderen Zweig, der gepusht ist: Er hat einen Upstream, der jeden
+seiner Commits enthält. Auf einem Zweig ohne Upstream oder mit Commits,
+die der Upstream noch nicht hat, bricht es vor der ersten Anfrage ab:
+`Push the branch <branch> first: only what is pushed goes to Jira.` Ist
+kein Zweig ausgecheckt, bricht es ab mit `The repo is on no branch
+(detached HEAD). Check out main or a pushed branch first: only what is on
+one of them goes to Jira.` Eine Datei mit nicht eingecheckten Änderungen
+in einer ihrer Sprachkopien wird zurückgehalten, auf dem Hauptzweig mit
+`commit it first; only what is committed goes to Jira`, auf einem anderen
+Zweig mit `commit and push it first; only what is pushed goes to Jira`;
+die anderen Dateien gehen weiter und der Push endet mit 1. `status` und
+`pull` laufen auf jedem Zweig. Ein Repo, das kein git-Arbeitsverzeichnis
+ist, wird nicht geprüft.
+
+Ein Push, der Vorgänge anlegt, benennt ihre Dateien auf die Jira-Schlüssel
+um. Auf einem Zweig wie auf dem Hauptzweig sind diese Änderungen danach
+nicht eingecheckt: einchecken und, auf einem Zweig, erneut pushen, bevor
+die Dateien wieder nach Jira gehen.
+
+Die Links in Jira — in der Beschreibung, in der Fußzeile und der
+Remote-Link — führen immer auf `repoBranch`, gleich von welchem Zweig der
+Push lief: Sie funktionieren, sobald der Zweig gemergt ist.
+
+Ein Vorgang merkt sich den Zweig, von dem er gepusht wurde. In einem
+Arbeitsverzeichnis, das seine Datei nicht enthält, etwa auf dem Hauptzweig
+vor dem Merge, zeigt `status` ihn als `on a branch`, mit `(branch <name>)`:
+Er ist kein neuer Vorgang, `pull` listet ihn nicht, und für ihn wird keine
+Datei geschrieben. Er kommt mit seinem Zweig. Ein Vorgang mit dem Label
+des Repos, den kein Push angelegt hat oder der gepusht wurde, bevor der
+Zweig gemerkt wurde, bleibt `new in Jira`.
 
 Ein Epic oder Ticket, das im Repo fertig ist, sein Status steht in `done`,
 und in Jira den letzten Status seines Wegs aus `statuses` erreicht hat, ist
@@ -172,8 +197,9 @@ Die Schlüssel von `jira.jsonc` mit ihren Vorgaben stehen in
 der [englischen README](README.md#usage), darunter `statusFields.labels`
 (Vorgabe `Labels`), die Zeile mit den Labels, `placeholders`, die Texte,
 die für „nichts" stehen, `backlog` (Vorgabe `["Backlog"]`), die Wörter
-der Zeile `Sprint`, die „in keinem Sprint" bedeuten, und `repoBranch` (Vorgabe `main`), der einzige
-Zweig, von dem `push` schickt; `issueType` und `sections.description` aus
+der Zeile `Sprint`, die „in keinem Sprint" bedeuten, und `repoBranch`
+(Vorgabe `main`), der Hauptzweig, auf den die Links in Jira führen;
+`issueType` und `sections.description` aus
 0.1 werden mit einem Hinweis abgelehnt.
 
 Die Umwandlungen lassen sich auch einzeln nutzen:
@@ -204,8 +230,10 @@ Ausgabe:
 - Legt keine Sprints an; setzt ein Ticket nur in einen aktiven oder
   künftigen Sprint von `board`, in den Sprint aus `jira.jsonc` oder aus
   seinem Sprint ins Backlog
-- Schickt nur vom Zweig `repoBranch` und nur eingecheckte Dateien; die
-  Prüfung braucht `git` im Pfad
+- Schickt nur eingecheckte Dateien, vom Zweig `repoBranch` oder von einem
+  gepushten Zweig; die Prüfung braucht `git` im Pfad
+- Ein Link in Jira auf ein Ticket, das von einem Zweig gepusht wurde, führt
+  ins Leere, bis der Zweig gemergt ist
 - Entfernt nie ein Label aus `labels.md`
 
 ## Funktionsweise
@@ -220,7 +248,9 @@ Ausgabe:
   `in sync`, und der nächste Push schreibt die Ids
 - Nach jedem Push hält die Issue-Property `pmRepo` einen Hash der Datei und
   der Jira-Seite; `status` vergleicht beide und erkennt, was sich wo
-  geändert hat
+  geändert hat. Sie hält außerdem den Pfad der Datei und den Zweig des
+  Pushs; daran wird ein Vorgang ohne Datei als `on a branch` von
+  `new in Jira` unterschieden. Nur für diese Vorgänge wird sie gelesen
 - Jede Anfrage läuft über `package:http`, mit einer Verbindung je Befehl;
   ein Programm ohne Netz in `dart:io`, etwa nach WebAssembly übersetzt,
   setzt mit `runWithClient` einen eigenen Client
