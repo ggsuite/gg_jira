@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.6 - 2026-12-17
 
 - Keep the assignee of an issue whose lead has no Jira name, also when
 the workflow assigns the issue to whoever moves its status
@@ -29,9 +29,6 @@ no longer with `commit and merge it first; …`
 - The links in Jira lead to `repoBranch` as before, also for a push from
 another branch: they work once the branch is merged
 - Push to Jira from a pushed branch
-
-A ticket syncs as soon as its branch is pushed, not only from the main branch
-The issue remembers its branch; status shows it as on a branch elsewhere
 
 ## 0.3.5 - 2026-12-16
 
