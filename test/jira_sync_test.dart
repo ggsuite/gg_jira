@@ -1309,6 +1309,46 @@ void main() {
       expect(out, contains('Jira does not take summary for this issue'));
     });
 
+    test('a lead without a Jira name keeps the assignee Jira has', () async {
+      await _run(['push', '--all', '--write']);
+      jira.assignOnTransition = {'name': 'mover'};
+      void edit(String from, String to) {
+        for (final dir in [_de, _en]) {
+          final file = File('${repo.path}/$dir/$_annaNew');
+          file.writeAsStringSync(
+            file.readAsStringSync().replaceFirst(RegExp(from), to),
+          );
+        }
+      }
+
+      // Zoe is not in team/people.md, so the push leaves the assignee
+      edit(r'Lead:(\s*)\| Anna', 'Lead: | Zoe');
+      edit(r'Status:(\s*)\| Entwurf', 'Status: | in Arbeit');
+      jira.fields('ABC-10')['assignee'] = {'name': 'carla'};
+      final (code, out) = await _run([
+        'push',
+        '--resolved',
+        '$_de/$_annaNew',
+        '--write',
+      ]);
+      expect(code, 0, reason: out);
+      expect(jira.fields('ABC-10')['status'], {'name': 'In Progress'});
+      expect(jira.fields('ABC-10')['assignee'], {'name': 'carla'});
+
+      // An unassigned issue stays unassigned
+      edit(r'Status: \| in Arbeit', 'Status: | done');
+      jira.fields('ABC-10')['assignee'] = null;
+      final (code2, out2) = await _run([
+        'push',
+        '--resolved',
+        '$_de/$_annaNew',
+        '--write',
+      ]);
+      expect(code2, 0, reason: out2);
+      expect(jira.fields('ABC-10')['status'], {'name': 'Done'});
+      expect(jira.fields('ABC-10')['assignee'], isNull);
+    });
+
     test('push moves the Jira status along the workflow', () async {
       await _run(['push', '--all', '--write']);
       for (final dir in [_de, _en]) {
@@ -1745,7 +1785,10 @@ void main() {
       });
     });
 
-    group('only what is on the main branch goes to Jira:', () {
+    group('only what is committed on the main branch or on a pushed '
+        'branch goes to Jira:', () {
+      late Directory remote;
+
       void git(List<String> args) {
         final result = Process.runSync('git', [
           '-c',
@@ -1761,13 +1804,26 @@ void main() {
         expect(result.exitCode, 0, reason: '${result.stderr}');
       }
 
+      /// Checks out the new branch `more-tickets` and pushes it to a bare
+      /// repo, which makes that its upstream.
+      void pushedBranch() {
+        git(['checkout', '--quiet', '-b', 'more-tickets']);
+        git(['remote', 'add', 'origin', remote.path]);
+        git(['push', '--quiet', '-u', 'origin', 'more-tickets']);
+      }
+
       setUp(() {
+        remote = Directory.systemTemp.createTempSync('gg_jira_remote_');
+        Process.runSync('git', ['init', '--quiet', '--bare', remote.path]);
         git(['init', '--quiet', '--initial-branch=main']);
         git(['add', '.']);
         git(['commit', '--quiet', '-m', 'Plan the quarter']);
       });
 
-      test('on another branch push refuses, even the dry run', () async {
+      tearDown(() => remote.deleteSync(recursive: true));
+
+      test('on a branch that is not pushed push refuses, even the dry '
+          'run', () async {
         git(['checkout', '--quiet', '-b', 'more-tickets']);
         for (final args in [
           ['push', '--all'],
@@ -1777,8 +1833,8 @@ void main() {
           expect(code, 1);
           expect(
             out,
-            '✗ Only main goes to Jira; the repo is on more-tickets. Merge '
-            'the change first, then push it from main.',
+            '✗ Push the branch more-tickets first: only what is pushed goes '
+            'to Jira.',
           );
         }
         expect(jira.requests, isEmpty);
@@ -1792,7 +1848,103 @@ void main() {
         expect(pull, contains('new in Jira'));
       });
 
-      test('the branch is the one of jira.jsonc', () async {
+      test('on a branch with commits its upstream does not have push '
+          'refuses', () async {
+        pushedBranch();
+        _touchTicket(_list);
+        git(['commit', '--quiet', '-am', 'Say more']);
+        final (code, out) = await _run(['push', _list, '--write']);
+        expect(code, 1);
+        expect(
+          out,
+          '✗ Push the branch more-tickets first: only what is pushed goes '
+          'to Jira.',
+        );
+        expect(jira.requests, isEmpty);
+
+        git(['push', '--quiet']);
+        final (code2, out2) = await _run(['push', _list, '--write']);
+        expect(code2, 0, reason: out2);
+        expect(out2, contains('✓ created ABC-10 ticket'));
+      });
+
+      test('what is committed on a pushed branch is sent, and the issue '
+          'remembers the branch', () async {
+        pushedBranch();
+        final (dryCode, dry) = await _run(['push', _list]);
+        expect(dryCode, 0, reason: dry);
+        expect(dry, contains('→ create new in repo      ticket'));
+
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 0, reason: out);
+        expect(out, contains('✓ created ABC-10 epic $_annaNew'));
+        expect(out, contains('✓ created ABC-11 ticket $_listNew'));
+        expect(jira.properties['ABC-11']!['branch'], 'more-tickets');
+        expect(jira.properties['ABC-11']!['path'], '$_deT/$_listNew');
+        // The links lead to the main branch, where the file is once the
+        // branch is merged
+        expect(
+          jira.remoteLinks['ABC-11']!.values.single['object']['url'],
+          _url('$_deT/$_listNew'),
+        );
+        expect(
+          jira.fields('ABC-11')['description'],
+          contains(_url('$_deT/$_listNew')),
+        );
+
+        // The keys are in the files now; they are committed and pushed
+        // before anything of them goes again
+        _touchTicket(_listNew);
+        final (code2, out2) = await _run(['push', _listNew, '--write']);
+        expect(code2, 1);
+        expect(
+          out2,
+          contains(
+            '$_listNew — commit and push it first; only what is pushed '
+            'goes to Jira',
+          ),
+        );
+        git(['add', '.']);
+        git(['commit', '--quiet', '-m', 'Take the Jira keys']);
+        final (code3, out3) = await _run(['push', _listNew, '--write']);
+        expect(code3, 1);
+        expect(out3, startsWith('✗ Push the branch more-tickets first'));
+        git(['push', '--quiet']);
+        final (code4, out4) = await _run(['push', _listNew, '--write']);
+        expect(code4, 0, reason: out4);
+        expect(out4, '✓ updated ABC-11 ticket $_listNew');
+      });
+
+      test('a file with uncommitted changes on a pushed branch is held '
+          'back', () async {
+        pushedBranch();
+        _touchTicket(_list);
+        final (code, out) = await _run(['push', '--all', '--write']);
+        expect(code, 1);
+        expect(
+          out,
+          contains(
+            '$_list — commit and push it first; only what is pushed goes '
+            'to Jira',
+          ),
+        );
+        expect(out, contains('✓ created ABC-10 epic $_annaNew'));
+        expect(_exists('$_deT/$_list'), isTrue);
+      });
+
+      test('with no branch checked out push refuses', () async {
+        git(['checkout', '--quiet', '--detach']);
+        final (code, out) = await _run(['push', _list]);
+        expect(code, 1);
+        expect(
+          out,
+          '✗ The repo is on no branch (detached HEAD). Check out main or a '
+          'pushed branch first: only what is on one of them goes to Jira.',
+        );
+        expect(jira.requests, isEmpty);
+      });
+
+      test('the main branch is the one of jira.jsonc', () async {
         final config = File('${repo.path}/jira.jsonc');
         config.writeAsStringSync(
           config.readAsStringSync().replaceFirst(
@@ -1800,16 +1952,17 @@ void main() {
             '"project": "ABC", "repoBranch": "trunk",',
           ),
         );
+        git(['commit', '--quiet', '-am', 'Name the main branch']);
+        // main is a branch like any other now, and not pushed
         final (code, out) = await _run(['push', _list]);
         expect(code, 1);
-        expect(
-          out,
-          startsWith('✗ Only trunk goes to Jira; the repo is on main.'),
-        );
+        expect(out, startsWith('✗ Push the branch main first:'));
+        // trunk needs no upstream
         git(['checkout', '--quiet', '-b', 'trunk']);
-        final (code2, out2) = await _run(['push', _list]);
+        final (code2, out2) = await _run(['push', _list, '--write']);
         expect(code2, 0, reason: out2);
-        expect(out2, contains('→ create new in repo      ticket'));
+        expect(out2, contains('✓ created ABC-10 ticket'));
+        expect(jira.properties['ABC-10']!['branch'], 'trunk');
       });
 
       test('a file with uncommitted changes is held back', () async {
@@ -1827,8 +1980,8 @@ void main() {
           expect(
             dry,
             contains(
-              '$name — commit and merge it first; only what is on main goes '
-              'to Jira',
+              '$name — commit it first; only what is committed goes to '
+              'Jira',
             ),
           );
         }
@@ -1857,19 +2010,130 @@ void main() {
           '✓ created ABC-13 ticket $_importNew (sprint 42 set)',
           '✓ updated ABC-10 epic $_annaNew (links changed by this push)',
         ]);
+        expect(jira.properties['ABC-11']!['branch'], 'main');
 
         // The keys are in the files now; until they are committed nothing
         // of them goes again
         _touchTicket(_listNew);
         final (code2, out2) = await _run(['push', '--all', '--write']);
         expect(code2, 1);
-        expect(out2, contains('$_listNew — commit and merge it first'));
+        expect(out2, contains('$_listNew — commit it first'));
         git(['add', '.']);
         git(['commit', '--quiet', '-m', 'Take the Jira keys']);
         final (code3, out3) = await _run(['push', '--all', '--write']);
         expect(code3, 0, reason: out3);
         expect(out3, '✓ updated ABC-11 ticket $_listNew');
       });
+
+      group('an issue another branch created', () {
+        const path = '$_deT/abc-8-count-the-laps.md';
+
+        setUp(() {
+          jira.addIssue('ABC-8', summary: 'Runden zählen');
+          jira.properties['ABC-8'] = {
+            'repo': _azure,
+            'path': path,
+            'branch': 'count-laps',
+          };
+        });
+
+        test('is on a branch: not new, and not to push', () async {
+          final (code, status) = await _run(['status']);
+          expect(code, 0, reason: status);
+          expect(
+            status,
+            contains(
+              'on a branch      ticket  ABC-8      ABC-8 (branch count-laps)',
+            ),
+          );
+          // The property is read for the issues without file only
+          expect(
+            jira.requests.where((r) => r.endsWith('/properties/pmRepo')),
+            unorderedEquals([
+              'GET /issue/ABC-7/properties/pmRepo',
+              'GET /issue/ABC-8/properties/pmRepo',
+              'GET /issue/ABC-9/properties/pmRepo',
+            ]),
+          );
+
+          final (_, pull) = await _run(['pull', '--write']);
+          expect(pull, contains('new in Jira      epic    ABC-9'));
+          expect(pull, isNot(contains('ABC-8')));
+          expect(pull, isNot(contains('Runden zählen')));
+
+          final (pushCode, push) = await _run(['push', '--all', '--write']);
+          expect(pushCode, 0, reason: push);
+          expect(push, isNot(contains('ABC-8')));
+          final (namedCode, named) = await _run(['push', 'ABC-8', '--write']);
+          expect(namedCode, 1);
+          expect(named, startsWith('✗ ABC-8 is no epic of'));
+        });
+
+        test('is new in Jira on the branch that created it', () async {
+          git(['checkout', '--quiet', '-b', 'count-laps']);
+          final (_, status) = await _run(['status']);
+          expect(status, matches(RegExp(r'new in Jira\s+ticket\s+ABC-8')));
+        });
+
+        test('is new in Jira when its property names no branch', () async {
+          jira.properties['ABC-8']!.remove('branch');
+          final (_, status) = await _run(['status']);
+          expect(status, matches(RegExp(r'new in Jira\s+ticket\s+ABC-8')));
+          final (_, pull) = await _run(['pull']);
+          expect(pull, contains('summary: Runden zählen'));
+        });
+
+        test('is new in Jira when a language still has its file', () async {
+          File('${repo.path}/$_enT/abc-8-count-the-laps.md')
+              .writeAsStringSync('# ABC-8: Count the laps\n');
+          final (_, status) = await _run(['status']);
+          expect(status, matches(RegExp(r'new in Jira\s+ticket\s+ABC-8')));
+
+          // A path that is not one of a language folder counts as it is
+          jira.properties['ABC-8']!['path'] = 'jira.jsonc';
+          final (_, status2) = await _run(['status']);
+          expect(status2, matches(RegExp(r'new in Jira\s+ticket\s+ABC-8')));
+          jira.properties['ABC-8']!['path'] = 'gone.md';
+          final (_, status3) = await _run(['status']);
+          expect(status3, contains('on a branch      ticket  ABC-8'));
+        });
+
+        test('is an entry like any other once its file is merged', () async {
+          final text = _read('$_deT/$_list')
+              .replaceFirst(RegExp(r'^# [^:]+: '), '# ABC-8: ');
+          File('${repo.path}/$path').writeAsStringSync(
+            putStatusField(
+              text,
+              'Jira',
+              '[ABC-8](${jira.url}/browse/ABC-8)',
+              section: 'Status',
+              before: 'Status',
+            )!,
+          );
+          final (_, status) = await _run(['status']);
+          expect(
+            status,
+            matches(
+              RegExp(
+                r'(changed in repo|conflict|in sync|changed in Jira)\s+'
+                r'ticket\s+ABC-8\s+abc-8-count-the-laps\.md',
+              ),
+            ),
+          );
+          expect(status, isNot(contains('on a branch')));
+        });
+      });
+    });
+
+    test('an issue of another branch is on a branch without git too, '
+        'unless that branch is the main one', () async {
+      jira.addIssue('ABC-8', summary: 'Runden zählen');
+      jira.properties['ABC-8'] = {'path': '$_deT/gone.md', 'branch': 'laps'};
+      final (_, status) = await _run(['status']);
+      expect(status, contains('ABC-8 (branch laps)'));
+      jira.properties['ABC-8']!['branch'] = 'main';
+      final (_, status2) = await _run(['status']);
+      expect(status2, matches(RegExp(r'new in Jira\s+ticket\s+ABC-8')));
     });
 
     test('a repo that is no git work tree is sent as it is', () async {

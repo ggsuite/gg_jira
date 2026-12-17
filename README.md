@@ -49,15 +49,37 @@ with `--all` every one that is new or changed in the repo, epics first.
 Without files and without `--all` it sends nothing and exits with 1.
 Without `--write` it only shows what it would send.
 
-Only what is on the main branch goes to Jira. When the repo is a git work
-tree, `push` — the dry run too — refuses on any branch but `repoBranch` of
-`jira.jsonc` (default `main`):
-`Only main goes to Jira; the repo is on <branch>. Merge the change first,
-then push it from main.` A file with uncommitted changes in one of its
-language copies is held back with `commit and merge it first; only what is
-on main goes to Jira`, the other files go on and the push exits with 1.
-`status` and `pull` run on every branch. A repo that is no git work tree is
-not checked.
+Only what is committed on the main branch or on a pushed branch goes to
+Jira, so a ticket is synced as soon as its branch is pushed. When the repo
+is a git work tree, `push` — the dry run too — runs on `repoBranch` of
+`jira.jsonc` (default `main`) and on every other branch that is pushed: it
+has an upstream that holds every commit of it. On a branch without
+upstream, or with commits its upstream does not have, it stops before any
+request: `Push the branch <branch> first: only what is pushed goes to
+Jira.` With no branch checked out it stops with `The repo is on no branch
+(detached HEAD). Check out main or a pushed branch first: only what is on
+one of them goes to Jira.` A file with uncommitted changes in one of its
+language copies is held back, on the main branch with `commit it first;
+only what is committed goes to Jira`, on another branch with `commit and
+push it first; only what is pushed goes to Jira`; the other files go on
+and the push exits with 1. `status` and `pull` run on every branch. A repo
+that is no git work tree is not checked.
+
+A push that creates issues renames their files to the Jira keys. On a
+branch as on the main branch these changes are uncommitted afterwards:
+commit them, and on a branch push it again, before the files go to Jira
+once more.
+
+The links in Jira — in the description, the footer and the remote link —
+always lead to `repoBranch`, whatever branch the push ran on: they work
+once the branch is merged.
+
+An issue remembers the branch it was pushed from. In a tree that does not
+hold its file, on the main branch before the merge say, `status` shows it
+as `on a branch`, with `(branch <name>)`: it is no new issue, `pull` does
+not list it, and no file is to be written for it. It comes with its
+branch. An issue with the label of the repo that no push created, or that
+was pushed before the branch was remembered, stays `new in Jira`.
 
 An epic or ticket that is done in the repo, its status is in `done`, and
 has reached the last Jira status of its path in `statuses`, is `closed`:
@@ -148,7 +170,7 @@ or with one Jira rejects, every command prints the token guide.
   "project": "ABC",
   "label": "my_pm",
   "repoUrl": "https://github.com/example/my_pm",
-  "repoBranch": "main", // the default: the only branch push sends from
+  "repoBranch": "main", // the default: the main branch, where the links in Jira lead
   "sprint": 4711, // the sprint of tickets in no active or future sprint
   "board": 313, // the agile board whose sprints tickets may name
   // The words in the row Sprint that mean "in no sprint"; the default
@@ -258,8 +280,10 @@ It prints:
 - Creates no sprints; moves a ticket only into an active or future sprint
   of `board`, into the sprint of `jira.jsonc`, or out of its sprint into
   the backlog
-- Sends only from the branch `repoBranch` and only committed files; the
-  check needs `git` on the path
+- Sends only committed files, from the branch `repoBranch` or from a
+  pushed branch; the check needs `git` on the path
+- A link in Jira to a ticket pushed from a branch leads nowhere until the
+  branch is merged
 - Never removes a label from `labels.md`
 
 ## How it works
@@ -272,7 +296,10 @@ It prints:
   kept beside the ids for printing only. An issue synced up to 0.3.4,
   when the names counted, stays in sync, and the next push writes the ids
 - After each push the issue property `pmRepo` keeps a hash of the file and
-  of the Jira side; `status` compares both to tell what changed where
+  of the Jira side; `status` compares both to tell what changed where. It
+  also keeps the path of the file and the branch of the push, by which an
+  issue without file is told `on a branch` from `new in Jira`; the
+  property is read for these issues only
 - Every request goes through `package:http`, with one connection per
   command; a program without network in `dart:io`, compiled to
   WebAssembly say, supplies a client of its own with `runWithClient`

@@ -215,7 +215,8 @@ class JiraConfig {
   /// out of its sprint.
   final List<String> backlog;
 
-  /// The branch the links in Jira lead to.
+  /// The main branch: the links in Jira lead to it, and a push from it
+  /// needs no upstream.
   final String repoBranch;
 
   /// The custom field of the acceptance criteria; `null`: description.

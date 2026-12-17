@@ -15,7 +15,8 @@ typedef RunProcess = Future<ProcessResult> Function(
 
 // #############################################################################
 /// What the Jira sync asks git about a project management repo: the branch
-/// it is on and whether files have uncommitted changes.
+/// it is on, whether that branch is pushed and whether files have
+/// uncommitted changes.
 class RepoGit {
   /// Constructor
   ///
@@ -38,9 +39,20 @@ class RepoGit {
     }
   }
 
-  /// The branch that is checked out; `HEAD` when none is.
+  /// What [branch] answers when no branch is checked out.
+  static const detached = 'HEAD';
+
+  /// The branch that is checked out; [detached] when none is.
   Future<String> branch() async =>
       '${(await _git(['rev-parse', '--abbrev-ref', 'HEAD'])).stdout}'.trim();
+
+  /// Whether the branch that is checked out is pushed: it has an upstream
+  /// that holds every commit of it. `false` without upstream, with commits
+  /// the upstream does not have yet, and when no branch is checked out.
+  Future<bool> isPushed() async {
+    final result = await _git(['rev-list', '--count', '@{u}..HEAD']);
+    return result.exitCode == 0 && '${result.stdout}'.trim() == '0';
+  }
 
   /// Whether one of [files], relative to [root], is new, changed or
   /// deleted and not committed.
